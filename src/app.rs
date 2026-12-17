@@ -754,6 +754,8 @@ pub struct App {
     pub show_friends_panel: bool,
     /// Mod: the Now playing panel on the right.
     pub show_now_playing_panel: bool,
+    /// Mod: the background update's toast has been shown.
+    pub mod_update_toasted: bool,
     /// Mod: the credits the Credits dialog shows, by track URI.
     pub credits: Option<(String, Loadable<crate::mod_credits::Credits>)>,
     /// What friends last played. A refresh keeps the last answer on screen.
@@ -1521,6 +1523,7 @@ impl App {
             show_lyrics_panel: false,
             show_friends_panel: false,
             show_now_playing_panel: false,
+            mod_update_toasted: false,
             credits: None,
             friends: Loadable::NotLoaded,
             friends_in_flight: false,
@@ -14995,6 +14998,10 @@ impl App {
                             .replace("{name}", pack.name),
                     );
                 }
+            }
+            Action::RestartForModUpdate => {
+                crate::mod_update::restart();
+                self.apply(Action::Quit, ctx);
             }
             Action::Quit => {
                 self.quit_requested = true;

@@ -4981,20 +4981,45 @@ impl Worker {
                         {
                             Ok(Ok(body)) => crate::mod_credits::parse_grouped(&body),
                             Ok(Err(error)) => {
-                                log::info!("spotify credits {uri} (pathfinder): {error:#}");
+                                log::warn!("spotify credits {uri} (pathfinder): {error:#}");
                                 None
                             }
-                            Err(_) => None,
+                            Err(_) => {
+                                log::warn!("spotify credits {uri} (pathfinder): timed out");
+                                None
+                            }
                         },
                         None => None,
                     };
-                    match current {
-                        Some(credits) => Ok(Some(credits)),
-                        None => engine
-                            .credits_json(&uri)
-                            .await
-                            .map(|json| json.as_ref().and_then(crate::mod_credits::parse))
-                            .map_err(|error| format!("{error:#}")),
+                    let has_people = |credits: &Option<crate::mod_credits::Credits>| {
+                        credits
+                            .as_ref()
+                            .is_some_and(|credits| !credits.roles.is_empty())
+                    };
+                    if has_people(&current) {
+                        Ok(current)
+                    } else {
+                        if current.is_some() {
+                            log::warn!("spotify credits {uri} (pathfinder): only sources");
+                        }
+                        // The older credits view, for what the current one
+                        // lacks; a reply with only the label never hides one
+                        // with people in it.
+                        match engine.credits_json(&uri).await {
+                            Ok(json) => {
+                                let older = json.as_ref().and_then(crate::mod_credits::parse);
+                                if has_people(&older) || current.is_none() {
+                                    Ok(older)
+                                } else {
+                                    Ok(current)
+                                }
+                            }
+                            Err(error) if current.is_some() => {
+                                log::info!("spotify credits {uri} (older view): {error:#}");
+                                Ok(current)
+                            }
+                            Err(error) => Err(format!("{error:#}")),
+                        }
                     }
                 }
                 None => Err("Spotifast no tiene una sesión de Spotify para pedirlos".to_string()),

@@ -1547,6 +1547,8 @@ pub enum Action {
     /// Fetch one of projectM's preset packs into the folder, by its place
     /// in the list.
     DownloadMilkdropPack(usize),
+    /// Mod: restart into the update installed in the background.
+    RestartForModUpdate,
     Quit,
 }
 

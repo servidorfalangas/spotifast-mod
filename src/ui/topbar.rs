@@ -335,6 +335,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .layout_no_wrap(label, theme::medium(12.5), palette.accent)
             });
             let update = app.update.clone();
+            // Mod: an update the mod installed in the background.
+            let mod_ready = crate::mod_update::ready().filter(|_| update.is_none());
+            if mod_ready.is_some() && !app.mod_update_toasted {
+                app.mod_update_toasted = true;
+                app.toast("Actualización de Spotifast lista: reinicia para usarla");
+            }
+            let mod_galley = mod_ready.map(|_| {
+                ui.painter().layout_no_wrap(
+                    "Actualización lista · Reiniciar".to_string(),
+                    theme::medium(12.5),
+                    palette.accent,
+                )
+            });
             let update_galley = update.as_ref().map(|update| {
                 let label = match &app.update_download {
                     crate::updates::DownloadState::Ready(_) => {
@@ -358,6 +371,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let badges = |labels: bool| {
                 badge_width(device_galley.as_ref(), DEVICE_BADGE_PADDING, labels)
                     + badge_width(update_galley.as_ref(), UPDATE_BADGE_PADDING, labels)
+                    + badge_width(mod_galley.as_ref(), UPDATE_BADGE_PADDING, labels)
             };
             let controls =
                 RIGHT_CONTROLS_WIDTH
@@ -712,6 +726,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .clicked()
                 {
                     app.actions.push(Action::ShowUpdate);
+                }
+                if let Some(galley) = mod_galley
+                    && badge(
+                        ui,
+                        &palette,
+                        Icon::Info,
+                        galley,
+                        UPDATE_BADGE_PADDING,
+                        fit.labels,
+                    )
+                    .on_hover_text("Spotifast se cerrará y se abrirá con la versión nueva.")
+                    .clicked()
+                {
+                    app.actions.push(Action::RestartForModUpdate);
                 }
             });
         },

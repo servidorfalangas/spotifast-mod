@@ -11,6 +11,53 @@
 /// The release this build was published as, set by the fork's workflow.
 pub const RELEASE: Option<&str> = option_env!("SPOTIFAST_MOD_RELEASE");
 
+/// The release a background update put in place, waiting for a restart.
+static READY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The newer release this run installed, once it is ready for a restart.
+pub fn ready() -> Option<&'static str> {
+    READY.get().map(String::as_str)
+}
+
+/// Start this program again, from the new executable, once this one has
+/// closed: Spotifast allows only one copy at a time.
+pub fn restart() {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let Ok(mut exe) = std::env::current_exe() else {
+            return;
+        };
+        // The running file was renamed aside to make room for the new one.
+        if exe
+            .file_name()
+            .is_some_and(|name| name == "spotifast.old.exe")
+        {
+            exe.set_file_name("spotifast.exe");
+        }
+        let exe = exe.to_string_lossy().replace('\'', "''");
+        let script = format!(
+            "Wait-Process -Id {} -ErrorAction SilentlyContinue; Start-Process -FilePath '{exe}'",
+            std::process::id()
+        );
+        if let Err(error) = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+            ])
+            .arg(script)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+        {
+            log::warn!("mod update: unable to restart: {error}");
+        }
+    }
+}
+
 /// Start the check in the background.
 pub fn spawn() {
     #[cfg(windows)]
@@ -19,7 +66,8 @@ pub fn spawn() {
             .name("mod-update".into())
             .spawn(move || match windows::run(current) {
                 Ok(Some(tag)) => {
-                    log::info!("mod update: {tag} installed, used from the next start")
+                    log::info!("mod update: {tag} installed, used from the next start");
+                    let _ = READY.set(tag);
                 }
                 Ok(None) => log::info!("mod update: up to date ({current})"),
                 Err(error) => log::warn!("mod update failed: {error:#}"),

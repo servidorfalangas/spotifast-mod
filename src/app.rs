@@ -15053,6 +15053,11 @@ impl App {
     }
 
     fn check_for_updates(&mut self, manual: bool) {
+        // Mod: the official updater would replace this build; the mod updates
+        // itself from its own releases at each start (`mod_update`).
+        if cfg!(windows) {
+            return;
+        }
         if self.update_checking
             || (self.offline && self.update_source.is_github())
             || !matches!(

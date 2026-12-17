@@ -37,6 +37,8 @@ pub mod mac_notch;
 pub mod mac_touchbar_crash_guard;
 pub mod made_for_you;
 pub mod milkdrop;
+/// Mod: updates from the fork's releases.
+pub mod mod_update;
 pub mod model;
 pub mod motion;
 pub mod new_releases;

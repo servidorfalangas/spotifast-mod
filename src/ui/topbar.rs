@@ -154,6 +154,38 @@ fn badge(
     response
 }
 
+/// Mod: the search field's width and the Home button beside it.
+const SPOTIFY_SEARCH_WIDTH: f32 = 470.0;
+const SPOTIFY_HOME_SIZE: f32 = 48.0;
+
+/// Mod: Spotify's round Home button beside the search field.
+fn spotify_home_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    active: bool,
+    tooltip: &str,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(SPOTIFY_HOME_SIZE), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
+    if ui.is_rect_visible(rect) {
+        let fill = if response.hovered() {
+            palette.surface_hover
+        } else {
+            egui::Color32::from_gray(0x1F)
+        };
+        ui.painter()
+            .circle_filled(rect.center(), SPOTIFY_HOME_SIZE / 2.0, fill);
+        let color = if active || response.hovered() {
+            palette.text
+        } else {
+            palette.secondary
+        };
+        theme::paint_icon(ui, Icon::House, rect, 24.0, color);
+    }
+    theme::focus_ring(ui, &response);
+    response.on_hover_text(tooltip)
+}
+
 fn nav_button(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -351,7 +383,27 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let lead = width - ui.available_width() + window_controls.topbar_width;
             ui.ctx().data_mut(|data| data.insert_temp(lead_id(), lead));
             let fit = topbar_fit(search_room, controls, badges(true), badges(false));
-            let search_width = fit.search;
+            // Mod: as in Spotify, a Home button and a search field of a fixed
+            // width, centred in the window when there is room.
+            let search_width = fit.search.min(SPOTIFY_SEARCH_WIDTH);
+            if app.settings.sidebar_visible {
+                let group = SPOTIFY_HOME_SIZE + ITEM_SPACING + search_width;
+                let centred = ui.max_rect().left() + (width - group) / 2.0;
+                let room_right =
+                    ui.max_rect().right() - window_controls.topbar_width - controls - badges(true);
+                let left = centred.min(room_right - group).max(ui.cursor().left());
+                ui.add_space(left - ui.cursor().left());
+                if spotify_home_button(
+                    ui,
+                    &palette,
+                    app.page() == &Page::Home,
+                    &gettext(locale, "Home"),
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::Open(Page::Home));
+                }
+            }
             let id = egui::Id::unique("global-search");
             let before = app.search.query.clone();
             if app.search.focus_requested {

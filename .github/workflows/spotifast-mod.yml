@@ -117,6 +117,9 @@ jobs:
           arch: x64
       - name: Build
         working-directory: app
+        env:
+          # The build knows which release it is, to update itself later.
+          SPOTIFAST_MOD_RELEASE: ${{ needs.plan.outputs.release }}
         run: cargo build --release --target x86_64-pc-windows-msvc
       - name: Check the binary starts
         working-directory: app

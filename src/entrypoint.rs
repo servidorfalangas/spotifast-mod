@@ -430,6 +430,10 @@ pub(crate) fn run() -> eframe::Result<()> {
     } else {
         None
     };
+    // Mod: this is the running copy, so look for a newer modded build.
+    if instance.is_some() {
+        spotifast::mod_update::spawn();
+    }
     let default_filter = if cli.verbose {
         "info,librespot=info,spotifast=debug"
     } else {
@@ -509,7 +513,8 @@ pub(crate) fn run() -> eframe::Result<()> {
         settings.device_name = name;
     }
     fastframe_titlebar::init();
-    fastframe_titlebar::set_enabled(settings.custom_titlebar);
+    // Mod: Spotify draws its own title bar, so the mod always does on Windows.
+    fastframe_titlebar::set_enabled(settings.custom_titlebar || cfg!(windows));
     // Colour emoji: the fonts are found off this thread. A demo capture
     // draws every picture in the frame that shows it.
     #[cfg(feature = "demo")]

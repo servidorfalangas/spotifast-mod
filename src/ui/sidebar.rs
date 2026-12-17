@@ -560,12 +560,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .default_size(app.settings.sidebar_width)
         .size_range(fit.range.clone())
         .show_separator_line(false)
-        .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
-            left: 12,
-            right: 8,
-            top,
-            bottom: if expanded_art { 0 } else { 8 },
-        }));
+        .frame(super::spotify_card(
+            Frame::new().fill(palette.panel).inner_margin(Margin {
+                left: 12,
+                right: 8,
+                top,
+                bottom: if expanded_art { 0 } else { 8 },
+            }),
+            true,
+            false,
+        ));
     let response = panel.show(ui, |ui| {
         let art_rect = expanded_art.then(|| expanded_art_rect(ui));
         if let Some(rect) = art_rect.filter(|_| !floating_art) {
@@ -1044,12 +1048,16 @@ fn show_rail(app: &mut App, ui: &mut egui::Ui) {
         .default_size(RAIL_WIDTH)
         .size_range(RAIL_WIDTH..=RAIL_WIDTH)
         .show_separator_line(false)
-        .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
-            left: 8,
-            right: 8,
-            top,
-            bottom: 8,
-        }))
+        .frame(super::spotify_card(
+            Frame::new().fill(palette.panel).inner_margin(Margin {
+                left: 8,
+                right: 8,
+                top,
+                bottom: 8,
+            }),
+            true,
+            false,
+        ))
         .show(ui, |ui| rail_contents(app, ui));
 }
 

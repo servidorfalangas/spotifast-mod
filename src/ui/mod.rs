@@ -97,6 +97,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if app.lyrics_fullscreen.is_some() {
         lyrics::fullscreen(app, ui);
     } else {
+        // Mod: Spotify's layout. The top bar runs the window's whole width,
+        // and the panels below are rounded cards with black between them.
+        ui.painter()
+            .rect_filled(ui.available_rect_before_wrap(), 0.0, SPOTIFY_BACKDROP);
+        egui::Panel::top("spotify-top-bar")
+            .resizable(false)
+            .exact_size(SPOTIFY_TOP_BAR_HEIGHT)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(SPOTIFY_BACKDROP))
+            .show(ui, |ui| topbar::show(app, ui));
         if app.settings.sidebar_visible {
             sidebar::show(app, ui);
         }
@@ -322,11 +332,76 @@ fn page_tint(app: &mut App) -> Option<Color32> {
     }
 }
 
+/// Mod: Spotify's layout. The black behind and between the panels.
+pub(crate) const SPOTIFY_BACKDROP: Color32 = Color32::BLACK;
+/// Mod: the gap between the panels and their corner radius.
+pub(crate) const SPOTIFY_GAP: i8 = 8;
+pub(crate) const SPOTIFY_RADIUS: u8 = 8;
+/// Mod: the full-width top bar's height.
+const SPOTIFY_TOP_BAR_HEIGHT: f32 = 64.0;
+
+/// Mod: a panel drawn as one of Spotify's rounded cards. `left` and `right`
+/// say on which sides it keeps a gap from the window's edge.
+pub(crate) fn spotify_card(frame: Frame, left: bool, right: bool) -> Frame {
+    frame
+        .corner_radius(CornerRadius::same(SPOTIFY_RADIUS))
+        .outer_margin(Margin {
+            left: if left { SPOTIFY_GAP } else { 0 },
+            right: if right { SPOTIFY_GAP } else { 0 },
+            top: 0,
+            bottom: SPOTIFY_GAP,
+        })
+}
+
+/// Mod: paint the backdrop over a card's top corners, outside its rounding,
+/// so a wash or a page scrolled under them keeps the card's round shape.
+fn round_top_corners(ui: &egui::Ui, rect: Rect) {
+    let radius = f32::from(SPOTIFY_RADIUS);
+    let painter = ui.painter().with_clip_rect(rect.expand(1.0));
+    for (corner, center, from) in [
+        (
+            rect.left_top(),
+            rect.left_top() + vec2(radius, radius),
+            std::f32::consts::PI,
+        ),
+        (
+            rect.right_top(),
+            rect.right_top() + vec2(-radius, radius),
+            1.5 * std::f32::consts::PI,
+        ),
+        (
+            rect.left_bottom(),
+            rect.left_bottom() + vec2(radius, -radius),
+            0.5 * std::f32::consts::PI,
+        ),
+        (
+            rect.right_bottom(),
+            rect.right_bottom() + vec2(-radius, -radius),
+            0.0,
+        ),
+    ] {
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(corner, SPOTIFY_BACKDROP);
+        let steps = 8;
+        for step in 0..=steps {
+            let angle = from + step as f32 / steps as f32 * 0.5 * std::f32::consts::PI;
+            mesh.colored_vertex(
+                center + radius * vec2(angle.cos(), angle.sin()),
+                SPOTIFY_BACKDROP,
+            );
+        }
+        for step in 0..steps {
+            mesh.add_triangle(0, step + 1, step + 2);
+        }
+        painter.add(mesh);
+    }
+}
+
 fn central(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let tint = page_tint(app);
     egui::CentralPanel::default()
-        .frame(Frame::new().fill(palette.window))
+        .frame(spotify_card(Frame::new().fill(palette.window), true, true))
         .show(ui, |ui| {
             let rect = ui.max_rect();
             let page = app.page().clone();
@@ -354,7 +429,8 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
             // colour, which shows as a pale band over a cover's tint; the
             // page casts a shadow under the header instead.
             ui.spacing_mut().scroll.fade.strength = 0.0;
-            topbar::show(app, ui);
+            // Mod: the top bar sits above the panels now.
+            ui.add_space(12.0);
             // One banner at a time: a song that will not play matters more
             // than a slow app, which waits its turn.
             if app.dialog.is_none() && page != Page::Settings {
@@ -418,6 +494,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                 scroll.state.clamped_offset().y,
                 palette.dark,
             );
+            round_top_corners(ui, rect);
         });
 }
 
@@ -685,10 +762,13 @@ pub(super) fn window_controls_reservation(
     lyrics: bool,
     topbar_width: f32,
 ) -> WindowControlsReservation {
+    // Mod: the top bar spans the window, so the caption buttons always sit
+    // in it, never above the Queue or Lyrics panel.
+    let _ = (queue, lyrics);
     controls_reservation(
         fastframe_titlebar::footprint(ctx, theme::CUSTOM_TOP_BAR_HEIGHT),
-        queue,
-        lyrics,
+        false,
+        false,
         topbar_width,
     )
 }

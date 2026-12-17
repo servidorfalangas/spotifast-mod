@@ -757,7 +757,9 @@ pub struct App {
     /// Mod: the background update's toast has been shown.
     pub mod_update_toasted: bool,
     /// Mod: the credits the Credits dialog shows, by track URI.
-    pub credits: Option<(String, Loadable<crate::mod_credits::Credits>)>,
+    pub credits: HashMap<String, Loadable<crate::mod_credits::Credits>>,
+    /// Mod: "About the artist" by artist ID.
+    pub artist_about: HashMap<String, Loadable<crate::mod_artist::About>>,
     /// What friends last played. A refresh keeps the last answer on screen.
     pub friends: Loadable<Vec<crate::session_reads::FriendActivity>>,
     friends_in_flight: bool,
@@ -1524,7 +1526,8 @@ impl App {
             show_friends_panel: false,
             show_now_playing_panel: false,
             mod_update_toasted: false,
-            credits: None,
+            credits: HashMap::new(),
+            artist_about: HashMap::new(),
             friends: Loadable::NotLoaded,
             friends_in_flight: false,
             friends_fetched_at: None,
@@ -3260,9 +3263,7 @@ impl App {
                     Err(error) => log::warn!("rootlist unavailable: {error}"),
                 },
                 Event::Credits { uri, result } => {
-                    if let Some((held, state)) = &mut self.credits
-                        && *held == uri
-                    {
+                    if let Some(state) = self.credits.get_mut(&uri) {
                         *state = match result {
                             Ok(Some(credits)) => Loadable::Loaded(credits),
                             Ok(None) => Loadable::Failed(
@@ -3276,6 +3277,19 @@ impl App {
                             }
                         };
                     }
+                }
+                Event::ArtistAbout { uri, result } => {
+                    let id = uri.trim_start_matches("spotify:artist:").to_string();
+                    let state = match result {
+                        Ok(about) => Loadable::Loaded(about),
+                        Err(error) => {
+                            log::warn!("artist about {uri}: {error}");
+                            Loadable::Failed(
+                                "No se ha podido cargar la información del artista.".to_string(),
+                            )
+                        }
+                    };
+                    self.artist_about.insert(id, state);
                 }
                 Event::Lyrics { uri, result } => {
                     if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
@@ -4712,6 +4726,7 @@ impl App {
         }
         if matches!(self.page(), Page::Queue)
             || self.show_queue_panel
+            || self.show_now_playing_panel
             || (self.settings.winamp_window && self.settings.playlist_open)
         {
             self.refresh_queue(true);
@@ -4995,7 +5010,10 @@ impl App {
                 self.refresh_devices();
             }
             let playlist_open = self.settings.winamp_window && self.settings.playlist_open;
-            if (self.show_queue_panel || matches!(self.page(), Page::Queue) || playlist_open)
+            if (self.show_queue_panel
+                || self.show_now_playing_panel
+                || matches!(self.page(), Page::Queue)
+                || playlist_open)
                 && !self.queue.is_loading()
                 && self
                     .queue_fetched_at
@@ -7175,6 +7193,34 @@ impl App {
         self.backend.api(ApiRequest::HiddenSongs {
             generation: self.hidden_songs_generation,
         });
+    }
+
+    /// Mod: asks for a song's credits unless they are here or on the way;
+    /// a failed read is asked again only when the person asks to see them.
+    fn load_credits(&mut self, uri: &str, retry: bool) {
+        let due = match self.credits.get(uri) {
+            None => true,
+            Some(Loadable::Failed(_)) => retry,
+            Some(_) => false,
+        };
+        if due && self.network_reachable {
+            self.credits.insert(uri.to_string(), Loadable::Loading);
+            self.backend.send(Command::Credits(uri.to_string()));
+        }
+    }
+
+    /// Mod: asks for "About the artist", as [`App::load_credits`] does.
+    fn load_artist_about(&mut self, id: &str, retry: bool) {
+        let due = match self.artist_about.get(id) {
+            None => true,
+            Some(Loadable::Failed(_)) => retry,
+            Some(_) => false,
+        };
+        if due && self.network_reachable {
+            self.artist_about.insert(id.to_string(), Loadable::Loading);
+            self.backend
+                .send(Command::ArtistAbout(format!("spotify:artist:{id}")));
+        }
     }
 
     /// Whether `playlist_uri` offers "Hide in this playlist": Spotify offers
@@ -14334,16 +14380,15 @@ impl App {
                 self.mark_settings_dirty();
             }
             Action::ShowCredits { uri, title } => {
-                let known = matches!(
-                    &self.credits,
-                    Some((held, Loadable::Loaded(_) | Loadable::Loading)) if *held == uri
-                );
-                if !known {
-                    self.credits = Some((uri.clone(), Loadable::Loading));
-                    self.backend.send(Command::Credits(uri.clone()));
-                }
+                self.load_credits(&uri, true);
                 self.dialog = Some(Dialog::Credits { uri, title });
             }
+            Action::LoadCredits(uri) => self.load_credits(&uri, false),
+            Action::ShowArtistAbout(id) => {
+                self.load_artist_about(&id, true);
+                self.dialog = Some(Dialog::ArtistAbout { id });
+            }
+            Action::LoadArtistAbout(id) => self.load_artist_about(&id, false),
             Action::SetLibraryRail(rail) => {
                 self.settings.sidebar_rail = rail;
                 self.mark_settings_dirty();

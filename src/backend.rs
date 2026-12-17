@@ -913,6 +913,8 @@ pub enum Command {
     Lyrics(Box<LyricsRequest>),
     /// Mod: a song's credits, by track URI.
     Credits(String),
+    /// Mod: an artist's biography and the rest of "About the artist".
+    ArtistAbout(String),
     /// The account's playlist tree, folders and all, from the session.
     Rootlist,
     /// Internal: a rootlist read completed for this signed-in session.
@@ -1131,6 +1133,11 @@ pub enum Event {
     Lyrics {
         uri: String,
         result: Result<Option<crate::lyrics::Lyrics>, String>,
+    },
+    /// Mod: an artist's "About the artist" window, by artist URI.
+    ArtistAbout {
+        uri: String,
+        result: Result<crate::mod_artist::About, String>,
     },
     /// Mod: a song's credits; `Ok(None)` when Spotify has none.
     Credits {
@@ -2860,6 +2867,7 @@ impl Worker {
                 }
                 Command::Lyrics(request) => self.fetch_lyrics(*request),
                 Command::Credits(uri) => self.fetch_credits(uri),
+                Command::ArtistAbout(uri) => self.fetch_artist_about(uri),
                 Command::Rootlist => self.fetch_rootlist(),
                 Command::RootlistFinished { generation, result } => {
                     self.on_rootlist_finished(generation, result);
@@ -4963,6 +4971,31 @@ impl Worker {
     }
 
     /// Mod: a song's credits, through the playback session's Spotify client.
+    fn fetch_artist_about(&self, uri: String) {
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        let engine = self.engine.clone();
+        let web = self.api.prerelease_http_client();
+        tokio::spawn(async move {
+            let result = match (engine, web) {
+                (Some(engine), Some(web)) => match tokio::time::timeout(
+                    Duration::from_secs(15),
+                    session_reads::artist_about(engine.session(), &web, &uri),
+                )
+                .await
+                {
+                    Ok(Ok(body)) => crate::mod_artist::parse(&body)
+                        .ok_or_else(|| "Spotify answered without the artist".to_string()),
+                    Ok(Err(error)) => Err(format!("{error:#}")),
+                    Err(_) => Err("timed out".to_string()),
+                },
+                _ => Err("Spotifast no tiene una sesión de Spotify".to_string()),
+            };
+            let _ = events.send(Event::ArtistAbout { uri, result });
+            waker.wake();
+        });
+    }
+
     fn fetch_credits(&self, uri: String) {
         let events = self.events.clone();
         let waker = self.waker.clone();

@@ -1133,6 +1133,10 @@ pub enum Dialog {
         uri: String,
         title: String,
     },
+    /// Mod: Spotify's "About the artist" window.
+    ArtistAbout {
+        id: String,
+    },
     /// The signed-in account is not Premium, so nothing will play.
     PremiumNeeded,
     /// Introduce personal Spotify apps to eligible listeners once.
@@ -1430,6 +1434,12 @@ pub enum Action {
         uri: String,
         title: String,
     },
+    /// Mod: fetch a song's credits for the Now playing panel.
+    LoadCredits(String),
+    /// Mod: open "About the artist" for an artist ID.
+    ShowArtistAbout(String),
+    /// Mod: fetch "About the artist" for the Now playing panel.
+    LoadArtistAbout(String),
     /// Mod: fold the Library into a rail of covers, or unfold it.
     SetLibraryRail(bool),
     /// Mod: open or close the Now playing panel on the right.

@@ -38,6 +38,7 @@ pub mod mac_touchbar_crash_guard;
 pub mod made_for_you;
 pub mod milkdrop;
 /// Mod: a song's credits.
+pub mod mod_artist;
 pub mod mod_credits;
 /// Mod: updates from the fork's releases.
 pub mod mod_update;

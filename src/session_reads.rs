@@ -407,6 +407,29 @@ pub async fn track_credits(
     Ok(body)
 }
 
+/// Mod: what Spotify's "About the artist" window shows, as the raw answer.
+pub async fn artist_about(
+    session: &Session,
+    web: &crate::api::ApiClient,
+    uri: &str,
+) -> anyhow::Result<serde_json::Value> {
+    let login = session.login5().auth_token().await?;
+    let client_token = session.spclient().client_token().await?;
+    let body = web
+        .partner_request(
+            &login.access_token,
+            &client_token,
+            &crate::mod_artist::query(uri),
+        )
+        .await?;
+    anyhow::ensure!(
+        body.get("errors")
+            .is_none_or(|errors| errors.is_null() || errors.as_array().is_some_and(Vec::is_empty)),
+        "Spotify could not return this artist's biography"
+    );
+    Ok(body)
+}
+
 /// Spotify's persisted Pathfinder query for an album page.
 const GET_ALBUM_HASH: &str = "b9bfabef66ed756e5e13f68a942deb60bd4125ec1f1be8cc42769dc0259b4b10";
 /// Spotify's persisted Pathfinder query for an artist page's overview.

@@ -157,21 +157,16 @@ fn contents(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     }
     ui.add_space(22.0);
 
-    // Mod: Spotify's credits for the playing song.
-    if now.uri.starts_with("spotify:track:")
-        && theme::link(ui, "Mostrar créditos", theme::bold(14.0), palette.secondary).clicked()
-    {
-        app.actions.push(Action::ShowCredits {
-            uri: now.uri.clone(),
-            title: now.title.clone(),
-        });
-    }
-    ui.add_space(16.0);
-
-    // A card about the first artist, as Spotify shows under the song.
+    // As in Spotify: the artist, the credits, then what plays next.
     if let Some(id) = now.artists.first().and_then(|artist| artist.id.clone()) {
         artist_card(app, ui, &id, &palette);
+        ui.add_space(16.0);
     }
+    if now.uri.starts_with("spotify:track:") {
+        credits_card(app, ui, now, &palette);
+        ui.add_space(16.0);
+    }
+    next_card(app, ui, now, &palette);
     ui.add_space(12.0);
 }
 
@@ -185,6 +180,13 @@ fn artist_card(app: &mut App, ui: &mut egui::Ui, id: &str, palette: &Palette) {
         app.actions
             .push(Action::LoadNowPlayingArtist(id.to_string()));
     }
+    if !app.artist_about.contains_key(id) {
+        app.actions.push(Action::LoadArtistAbout(id.to_string()));
+    }
+    let about = match app.artist_about.get(id) {
+        Some(Loadable::Loaded(about)) => Some(about.clone()),
+        _ => None,
+    };
     let artist = app
         .artist_pages
         .get(id)
@@ -196,14 +198,51 @@ fn artist_card(app: &mut App, ui: &mut egui::Ui, id: &str, palette: &Palette) {
     let Some(artist) = artist else {
         return;
     };
-    let listeners = app.play_counts.get(&uri).copied();
+    let listeners = app
+        .play_counts
+        .get(&uri)
+        .copied()
+        .or(about.as_ref().and_then(|about| about.monthly_listeners));
 
     let width = ui.available_width();
     let image_height = (width * 0.66).round();
-    let text_height = 96.0;
+    let left_pad = 14.0;
+    let mut lines = Vec::new();
+    if let Some(listeners) = listeners {
+        lines.push(format!(
+            "{} oyentes mensuales",
+            util::format_count(listeners)
+        ));
+    }
+    if let Some(followers) = &artist.followers {
+        lines.push(format!(
+            "{} seguidores",
+            util::format_count(followers.total)
+        ));
+    }
+    // The first lines of the biography, as Spotify's card shows them.
+    let bio = about
+        .as_ref()
+        .map(|about| about.biography.replace("\n\n", " ").replace('\n', " "))
+        .filter(|bio| !bio.is_empty())
+        .map(|bio| {
+            crate::bidi::layout(
+                ui.painter(),
+                &bio,
+                theme::regular(13.0),
+                palette.secondary,
+                width - 2.0 * left_pad,
+                3,
+                Some(crate::bidi::ELLIPSIS),
+            )
+        });
+    let bio_height = bio.as_ref().map_or(0.0, |galley| galley.size().y + 10.0);
+    let text_height = 14.0 + 26.0 + 20.0 * lines.len() as f32 + bio_height + 12.0;
     let (card, response) =
         ui.allocate_exact_size(vec2(width, image_height + text_height), Sense::click());
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let response = response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Ver información sobre el artista");
     if ui.is_rect_visible(card) {
         let radius = CornerRadius::same(8);
         ui.painter().rect_filled(
@@ -216,10 +255,15 @@ fn artist_card(app: &mut App, ui: &mut egui::Ui, id: &str, palette: &Palette) {
             },
         );
         let image = Rect::from_min_size(card.min, vec2(width, image_height));
+        let photo = about
+            .as_ref()
+            .and_then(|about| about.images.first().or(about.avatar.as_ref()))
+            .map(String::as_str)
+            .or_else(|| pick_image(&artist.images, 640));
         widgets::paint_cover(
             ui,
             palette,
-            pick_image(&artist.images, 640),
+            photo,
             image,
             8.0,
             Icon::User,
@@ -238,38 +282,25 @@ fn artist_card(app: &mut App, ui: &mut egui::Ui, id: &str, palette: &Palette) {
             egui::Color32::from_black_alpha(90),
         );
         ui.painter().text(
-            pos2(band.left() + 14.0, band.center().y),
+            pos2(band.left() + left_pad, band.center().y),
             egui::Align2::LEFT_CENTER,
             "Información sobre el artista",
             theme::bold(14.0),
             egui::Color32::WHITE,
         );
         let text_top = image.bottom() + 14.0;
-        let left = card.left() + 14.0;
+        let left = card.left() + left_pad;
         let name_galley = crate::bidi::layout(
             ui.painter(),
             &artist.name,
             theme::bold(16.0),
             palette.text,
-            width - 28.0,
+            width - 2.0 * left_pad,
             1,
             Some(crate::bidi::ELLIPSIS),
         );
         ui.painter()
             .galley(pos2(left, text_top), name_galley, palette.text);
-        let mut lines = Vec::new();
-        if let Some(listeners) = listeners {
-            lines.push(format!(
-                "{} oyentes mensuales",
-                util::format_count(listeners)
-            ));
-        }
-        if let Some(followers) = &artist.followers {
-            lines.push(format!(
-                "{} seguidores",
-                util::format_count(followers.total)
-            ));
-        }
         let mut y = text_top + 26.0;
         for line in lines {
             ui.painter().text(
@@ -281,9 +312,228 @@ fn artist_card(app: &mut App, ui: &mut egui::Ui, id: &str, palette: &Palette) {
             );
             y += 20.0;
         }
+        if let Some(bio) = bio {
+            ui.painter()
+                .galley(pos2(left, y + 8.0), bio, palette.secondary);
+        }
     }
     if response.clicked() {
-        app.actions.push(Action::Open(Page::Artist(id.to_string())));
+        app.actions.push(Action::ShowArtistAbout(id.to_string()));
+    }
+}
+
+/// A card with a heading, a link on the right, and its own contents.
+fn card(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    heading: &str,
+    link: Option<&str>,
+    contents: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    let mut clicked = false;
+    Frame::new()
+        .fill(palette.surface)
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::Sides::new().shrink_left().show(
+                ui,
+                |ui| {
+                    theme::text(ui, heading, theme::bold(16.0), palette.text);
+                },
+                |ui| {
+                    if let Some(link) = link {
+                        clicked =
+                            theme::link(ui, link, theme::bold(13.0), palette.secondary).clicked();
+                    }
+                },
+            );
+            ui.add_space(12.0);
+            contents(ui);
+        });
+    clicked
+}
+
+fn credits_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, palette: &Palette) {
+    if !app.credits.contains_key(&now.uri) {
+        app.actions.push(Action::LoadCredits(now.uri.clone()));
+    }
+    let state = app.credits.get(&now.uri).cloned();
+    let mut open_artist = None;
+    let show_all = card(
+        ui,
+        palette,
+        "Créditos",
+        Some("Mostrar todos"),
+        |ui| match state {
+            Some(Loadable::Loaded(credits)) => {
+                // The people, each once, in the order Spotify lists them.
+                let mut people: Vec<(&crate::mod_credits::Person, String)> = Vec::new();
+                for role in &credits.roles {
+                    for person in &role.people {
+                        let roles = if person.roles.is_empty() {
+                            role.title.clone()
+                        } else {
+                            person.roles.join(", ")
+                        };
+                        match people.iter_mut().find(|(held, _)| held.name == person.name) {
+                            Some((_, held_roles)) => {
+                                if !held_roles.contains(&roles) {
+                                    held_roles.push_str(", ");
+                                    held_roles.push_str(&roles);
+                                }
+                            }
+                            None => people.push((person, roles)),
+                        }
+                    }
+                }
+                if people.is_empty() {
+                    theme::text(
+                        ui,
+                        "Spotify no tiene créditos para esta canción.",
+                        theme::regular(13.0),
+                        palette.secondary,
+                    );
+                }
+                for (person, roles) in people.iter().take(4) {
+                    let response = match &person.artist_id {
+                        Some(_) => {
+                            theme::link(ui, &person.name, theme::semibold(14.0), palette.text)
+                        }
+                        None => theme::text(
+                            ui,
+                            person.name.clone(),
+                            theme::semibold(14.0),
+                            palette.text,
+                        ),
+                    };
+                    if response.clicked() {
+                        open_artist = person.artist_id.clone();
+                    }
+                    theme::text(ui, roles.clone(), theme::regular(13.0), palette.secondary);
+                    ui.add_space(10.0);
+                }
+            }
+            Some(Loadable::Failed(message)) => {
+                theme::text(ui, message, theme::regular(13.0), palette.secondary);
+            }
+            _ => {
+                ui.add(egui::Spinner::new().color(palette.secondary));
+            }
+        },
+    );
+    if let Some(id) = open_artist {
+        app.actions.push(Action::Open(Page::Artist(id)));
+    }
+    if show_all {
+        app.actions.push(Action::ShowCredits {
+            uri: now.uri.clone(),
+            title: now.title.clone(),
+        });
+    }
+}
+
+fn next_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, palette: &Palette) {
+    // The queue on hand must start at this song, or its head is stale.
+    let next = app.queue.get().and_then(|queue| {
+        let current = queue
+            .currently_playing
+            .as_ref()
+            .is_none_or(|playing| playing.uri() == now.uri);
+        current.then(|| queue.queue.first().cloned()).flatten()
+    });
+    let Some(next) = next else {
+        return;
+    };
+    let mut play = false;
+    let open_queue = card(
+        ui,
+        palette,
+        "Siguiente en la cola",
+        Some("Abrir cola"),
+        |ui| {
+            let width = ui.available_width();
+            let (row, response) = ui.allocate_exact_size(vec2(width, 56.0), Sense::click());
+            let response = response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("Reproducir");
+            if ui.is_rect_visible(row) {
+                if response.hovered() {
+                    ui.painter().rect_filled(
+                        row.expand2(vec2(6.0, 0.0)),
+                        CornerRadius::same(6),
+                        palette.surface_hover,
+                    );
+                }
+                let art = Rect::from_min_size(pos2(row.left(), row.top() + 4.0), vec2(48.0, 48.0));
+                widgets::paint_cover(
+                    ui,
+                    palette,
+                    next.image(96),
+                    art,
+                    4.0,
+                    Icon::Music,
+                    Some(app.backend.art()),
+                );
+                let left = art.right() + 12.0;
+                let room = row.right() - left;
+                let title = crate::bidi::layout(
+                    ui.painter(),
+                    next.name(),
+                    theme::semibold(14.0),
+                    palette.text,
+                    room,
+                    1,
+                    Some(crate::bidi::ELLIPSIS),
+                );
+                let subtitle = crate::bidi::layout(
+                    ui.painter(),
+                    &next.subtitle(),
+                    theme::regular(13.0),
+                    palette.secondary,
+                    room,
+                    1,
+                    Some(crate::bidi::ELLIPSIS),
+                );
+                ui.painter()
+                    .galley(pos2(left, row.top() + 8.0), title, palette.text);
+                ui.painter()
+                    .galley(pos2(left, row.top() + 30.0), subtitle, palette.secondary);
+            }
+            play = response.clicked();
+        },
+    );
+    if play {
+        app.actions.push(Action::PlayFromRow {
+            context: crate::model::RowContext::Queue,
+            uri: next.uri().to_string(),
+            index: 0,
+        });
+    }
+    if open_queue {
+        app.actions.push(Action::ToggleQueuePanel);
+    }
+}
+
+/// How a link from "About the artist" is named: Spotify sends INSTAGRAM.
+pub fn link_name(name: &str) -> String {
+    match name.to_ascii_uppercase().as_str() {
+        "INSTAGRAM" => "Instagram".into(),
+        "TWITTER" => "X (Twitter)".into(),
+        "FACEBOOK" => "Facebook".into(),
+        "WIKIPEDIA" => "Wikipedia".into(),
+        "YOUTUBE" => "YouTube".into(),
+        "TIKTOK" => "TikTok".into(),
+        _ => {
+            let mut chars = name.chars();
+            match chars.next() {
+                Some(first) => {
+                    first.to_uppercase().collect::<String>() + &chars.as_str().to_lowercase()
+                }
+                None => String::new(),
+            }
+        }
     }
 }
 

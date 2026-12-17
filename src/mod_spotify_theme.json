@@ -1,0 +1,22 @@
+{
+  "base": "dark",
+  "colors": {
+    "window": "#121212",
+    "panel": "#121212",
+    "surface": "#FFFFFF1A",
+    "surface_hover": "#FFFFFF26",
+    "surface_active": "#FFFFFF33",
+    "outline": "#FFFFFF1A",
+    "text": "#FFFFFF",
+    "secondary": "#B3B3B3",
+    "dim": "#727272",
+    "accent": "#1ED760",
+    "accent_hover": "#3BE477",
+    "on_accent": "#000000",
+    "danger": "#F3727F",
+    "warning": "#FFA42B",
+    "overlay": "#000000B3",
+    "shadow": "#00000080",
+    "tint": "#53535340"
+  }
+}

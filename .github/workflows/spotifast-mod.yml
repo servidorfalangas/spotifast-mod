@@ -125,6 +125,15 @@ jobs:
         working-directory: app
         shell: pwsh
         run: '& target\x86_64-pc-windows-msvc\release\spotifast.exe --version'
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc "/DVersion=${{ needs.plan.outputs.release }}" `
+            "/DBinary=$PWD\app\target\x86_64-pc-windows-msvc\release\spotifast.exe" `
+            "/DAppSource=$PWD\app" "/DOutputDir=$PWD\dist" mod\installer\spotifast-mod.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Publish the release
         shell: bash
         env:
@@ -133,8 +142,8 @@ jobs:
           set -euo pipefail
           release="${{ needs.plan.outputs.release }}"
           cp app/target/x86_64-pc-windows-msvc/release/spotifast.exe spotifast.exe
-          gh release create "$release" spotifast.exe \
+          gh release create "$release" spotifast.exe dist/SpotifastMod-Setup.exe \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "$release" \
-            --notes "Spotifast con el mod (panel Sonando ahora y biblioteca solo con portadas), sobre ${{ needs.plan.outputs.target }} de crmne/spotifast."
+            --notes "Spotifast con el mod. Para instalarlo en otro PC: SpotifastMod-Setup.exe. Sobre ${{ needs.plan.outputs.target }} de crmne/spotifast."

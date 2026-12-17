@@ -40,6 +40,7 @@ pub mod milkdrop;
 /// Mod: a song's credits.
 pub mod mod_artist;
 pub mod mod_credits;
+pub mod mod_setup;
 /// Mod: updates from the fork's releases.
 pub mod mod_update;
 pub mod model;

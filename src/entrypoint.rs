@@ -488,7 +488,10 @@ pub(crate) fn run() -> eframe::Result<()> {
     {
         log::warn!("unable to set the Dock icon: {error}");
     }
+    // Mod: a first start begins with the mod's Spotify theme.
+    let fresh_settings = !dirs.settings_file().exists();
     let mut settings = settings::Settings::load(&dirs.settings_file());
+    spotifast::mod_setup::prepare(&dirs.config, &mut settings, fresh_settings);
     // An update an earlier run downloaded installs now, before anything
     // opens, when it installs on its own. The helper relaunches the new
     // version with this launch's link and options; it shows the window,

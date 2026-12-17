@@ -359,18 +359,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 badge_width(device_galley.as_ref(), DEVICE_BADGE_PADDING, labels)
                     + badge_width(update_galley.as_ref(), UPDATE_BADGE_PADDING, labels)
             };
-            let controls = RIGHT_CONTROLS_WIDTH
-                - if !app.visualizers_available() {
+            let controls =
+                RIGHT_CONTROLS_WIDTH
+                // Mod: the MilkDrop button stays, even before Soloist's audio is up.
+                - if !(app.visualizers_available() || cfg!(feature = "milkdrop")) {
                     ICON_BUTTON_SIZE + ITEM_SPACING
                 } else {
                     0.0
-                }
-                + if !app.network_reachable {
+                } + if !app.network_reachable {
                     ICON_BUTTON_SIZE + 4.0
                 } else {
                     0.0
-                }
-                + if busy {
+                } + if busy {
                     SPINNER_SIZE + ITEM_SPACING
                 } else {
                     0.0
@@ -624,7 +624,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 {
                     app.actions.push(Action::Open(Page::Settings));
                 }
-                if app.visualizers_available()
+                if (app.visualizers_available() || cfg!(feature = "milkdrop"))
                     && theme::icon_button(
                         ui,
                         Icon::AudioLines,

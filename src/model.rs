@@ -1420,6 +1420,12 @@ pub enum Action {
         sort: crate::settings::LibrarySort,
     },
     SetLibraryGrid(bool),
+    /// Mod: fold the Library into a rail of covers, or unfold it.
+    SetLibraryRail(bool),
+    /// Mod: open or close the Now playing panel on the right.
+    ToggleNowPlayingPanel,
+    /// Mod: read the playing song's artist for the Now playing panel.
+    LoadNowPlayingArtist(String),
     ToggleLibraryFolder(String),
     ArrangeLibrary {
         pinned: Vec<String>,

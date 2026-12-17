@@ -33,7 +33,9 @@ use std::sync::Mutex;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Where the release files are.
-const DOWNLOADS: &str = "https://github.com/crmne/spotifast/releases/download";
+// Mod: point at this fork, which publishes no releases, so the official
+// updater never replaces the modded build.
+const DOWNLOADS: &str = "https://github.com/servidorfalangas/spotifast-mod/releases/download";
 
 type UpdaterCache = Mutex<Option<(crate::settings::ProxyConfig, Updater)>>;
 static UPDATER: UpdaterCache = Mutex::new(None);
@@ -52,7 +54,7 @@ pub const CONFIG: UpdateConfig = UpdateConfig {
     // next one.
     appimage: true,
     ..UpdateConfig::new(
-        "crmne/spotifast",
+        "servidorfalangas/spotifast-mod",
         "Spotifast",
         "spotifast",
         env!("CARGO_PKG_VERSION"),

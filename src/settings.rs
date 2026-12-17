@@ -335,6 +335,8 @@ pub struct Settings {
     pub sidebar_compact: bool,
     /// Show the Library as responsive cover cards instead of rows.
     pub sidebar_grid: bool,
+    /// Mod: fold the Library into a narrow rail of covers only.
+    pub sidebar_rail: bool,
     pub sidebar_width: f32,
     pub lyrics_width: f32,
     pub queue_width: f32,
@@ -532,6 +534,7 @@ impl Default for Settings {
             art_expanded: false,
             sidebar_compact: false,
             sidebar_grid: false,
+            sidebar_rail: false,
             sidebar_width: 250.0,
             lyrics_width: 360.0,
             queue_width: 360.0,

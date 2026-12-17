@@ -527,6 +527,10 @@ fn permute<T>(entries: &mut [T], order: &[usize]) {
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    if app.settings.sidebar_rail {
+        show_rail(app, ui);
+        return;
+    }
     let palette = app.palette;
     let expanded_art = has_expanded_art(app);
     let floating_art = app.settings.sidebar_grid && expanded_art;
@@ -535,7 +539,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let top = 12
         + theme::titlebar_inset(ui.ctx()) as i8
         + super::linux_left_controls_inset(ui.ctx()) as i8;
-    let beside = if app.show_queue_panel || app.show_lyrics_panel || app.show_friends_panel {
+    let beside = if app.show_queue_panel
+        || app.show_lyrics_panel
+        || app.show_friends_panel
+        || app.show_now_playing_panel
+    {
         theme::SIDE_PANEL_MIN_WIDTH
     } else {
         0.0
@@ -1020,6 +1028,206 @@ fn nav_row(
 
 /// Draw Library navigation, shelf controls, search, and the visible rows.
 /// Playlist ownership and text filters are applied before ordering and pin placement.
+/// Mod: the Library folded into a narrow rail of covers, as Spotify's
+/// collapsed Your Library.
+const RAIL_WIDTH: f32 = 80.0;
+const RAIL_ART: f32 = 48.0;
+const RAIL_ROW: f32 = 60.0;
+
+fn show_rail(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let top = 12
+        + theme::titlebar_inset(ui.ctx()) as i8
+        + super::linux_left_controls_inset(ui.ctx()) as i8;
+    egui::Panel::left("sidebar-rail")
+        .resizable(false)
+        .default_size(RAIL_WIDTH)
+        .size_range(RAIL_WIDTH..=RAIL_WIDTH)
+        .show_separator_line(false)
+        .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
+            left: 8,
+            right: 8,
+            top,
+            bottom: 8,
+        }))
+        .show(ui, |ui| rail_contents(app, ui));
+}
+
+fn rail_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    icon: Icon,
+    label: &str,
+    active: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let color = if active || response.hovered() {
+            palette.text
+        } else {
+            palette.secondary
+        };
+        icon.image(color, 24.0)
+            .paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(24.0)));
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, label)
+    });
+    theme::focus_ring(ui, &response);
+    response.on_hover_text(label)
+}
+
+fn rail_contents(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let page = app.page().clone();
+    ui.add_space(4.0);
+    if rail_button(
+        ui,
+        &palette,
+        Icon::House,
+        &gettext(locale, "Home"),
+        page == Page::Home,
+    )
+    .clicked()
+    {
+        app.actions.push(Action::Open(Page::Home));
+    }
+    if rail_button(
+        ui,
+        &palette,
+        Icon::Search,
+        &gettext(locale, "Search"),
+        page == Page::Search,
+    )
+    .clicked()
+    {
+        app.actions.push(Action::FocusSearch);
+    }
+    ui.add_space(8.0);
+    ui.painter().hline(
+        ui.max_rect().x_range().shrink(4.0),
+        ui.cursor().top(),
+        egui::Stroke::new(1.0, palette.outline),
+    );
+    ui.add_space(8.0);
+    if rail_button(ui, &palette, Icon::Library, "Expandir biblioteca", false).clicked() {
+        app.actions.push(Action::SetLibraryRail(false));
+    }
+    if rail_button(
+        ui,
+        &palette,
+        Icon::Plus,
+        &gettext(locale, "Create a playlist"),
+        false,
+    )
+    .clicked()
+    {
+        app.actions.push(Action::ShowDialog(Dialog::CreatePlaylist {
+            name: String::new(),
+            public: false,
+            add_uris: Vec::new(),
+        }));
+    }
+    ui.add_space(6.0);
+
+    let sort = selected_sort(app, Filter::Playlists);
+    let mut entries: Vec<Entry> = Vec::new();
+    playlist_rows(app, sort, "", &mut entries);
+    order_entries(app, Filter::Playlists, sort, &mut entries);
+    let custom_order = sort == LibrarySort::Local;
+    let playing_context = app.playing_context_uri();
+    let context_playing = app.believed_playing();
+    let current_page = app.page().clone();
+
+    crate::autoscroll::show(
+        ui,
+        "sidebar-rail-list",
+        egui::ScrollArea::vertical().auto_shrink([false, false]),
+        egui::Vec2b::new(false, true),
+        |ui| {
+            if matches!(
+                app.library.playlists,
+                Loadable::Loading | Loadable::NotLoaded
+            ) {
+                super::widgets::loading_row(ui, &palette, app.locale);
+            }
+            for entry in &entries {
+                let active = entry.folder.is_none() && entry.page == current_page;
+                let current = entry_is_playing_context(entry, playing_context.as_deref());
+                let playing = context_playing && current;
+                let (_, rect) = ui.allocate_space(vec2(ui.available_width(), RAIL_ROW));
+                let id = ui.scope_id().with((
+                    "rail-row",
+                    &entry.uri,
+                    entry.liked,
+                    entry.folder.as_ref().map(|(id, _, _)| id),
+                ));
+                let response = ui.interact(rect, id, Sense::click_and_drag());
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::Role::Button,
+                        ui.is_enabled(),
+                        active,
+                        entry.name.clone(),
+                    )
+                });
+                if ui.is_rect_visible(rect) {
+                    if active {
+                        ui.painter()
+                            .rect_filled(rect, CornerRadius::same(6), palette.surface);
+                    } else if response.hovered() {
+                        ui.painter().rect_filled(
+                            rect,
+                            CornerRadius::same(6),
+                            palette.surface_hover.gamma_multiply(0.6),
+                        );
+                    }
+                    let art = Rect::from_center_size(rect.center(), Vec2::splat(RAIL_ART));
+                    if let Some((_, collapsed, _)) = &entry.folder {
+                        ui.painter()
+                            .rect_filled(art, CornerRadius::same(6), palette.surface);
+                        Icon::Library
+                            .image(palette.secondary, 24.0)
+                            .paint_at(ui, Rect::from_center_size(art.center(), Vec2::splat(24.0)));
+                        let chevron = if *collapsed {
+                            Icon::ChevronRight
+                        } else {
+                            Icon::ChevronDown
+                        };
+                        chevron.image(palette.secondary, 12.0).paint_at(
+                            ui,
+                            Rect::from_center_size(
+                                pos2(art.right() - 8.0, art.bottom() - 8.0),
+                                Vec2::splat(12.0),
+                            ),
+                        );
+                    } else if entry.liked {
+                        liked_cover(ui, art, 6.0);
+                    } else {
+                        super::widgets::paint_cover(
+                            ui,
+                            &palette,
+                            entry.image.as_deref(),
+                            art,
+                            if entry.round { RAIL_ART / 2.0 } else { 6.0 },
+                            if entry.round { Icon::User } else { Icon::Music },
+                            Some(app.backend.art()),
+                        );
+                    }
+                    if playing {
+                        // The playing context gets a green dot, as Spotify marks it.
+                        let dot = pos2(art.right() + 3.0, art.center().y);
+                        ui.painter().circle_filled(dot, 3.0, palette.accent);
+                    }
+                }
+                let response = response.on_hover_text(&entry.name);
+                finish_entry_interaction(app, ui, &response, entry, false, custom_order, true);
+            }
+        },
+    );
+}
+
 fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     let palette = app.palette;
     let page = app.page().clone();
@@ -1068,7 +1276,19 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
 
     ui.horizontal(|ui| {
         ui.add_space(6.0);
-        theme::icon(ui, Icon::Library, 22.0, palette.secondary);
+        // Mod: the Library icon folds the sidebar into a rail of covers.
+        if theme::icon_button(
+            ui,
+            Icon::Library,
+            20.0,
+            palette.secondary,
+            palette.text,
+            "Contraer biblioteca",
+        )
+        .clicked()
+        {
+            app.actions.push(Action::SetLibraryRail(true));
+        }
         ui.add_space(2.0);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;

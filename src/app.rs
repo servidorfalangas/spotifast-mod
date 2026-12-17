@@ -752,6 +752,8 @@ pub struct App {
     /// Friend activity takes the right panel's place, so at most one of the
     /// Queue, Lyrics and Friend activity is open.
     pub show_friends_panel: bool,
+    /// Mod: the Now playing panel on the right.
+    pub show_now_playing_panel: bool,
     /// What friends last played. A refresh keeps the last answer on screen.
     pub friends: Loadable<Vec<crate::session_reads::FriendActivity>>,
     friends_in_flight: bool,
@@ -1516,6 +1518,7 @@ impl App {
             show_queue_panel: session.queue_open.unwrap_or(false),
             show_lyrics_panel: false,
             show_friends_panel: false,
+            show_now_playing_panel: false,
             friends: Loadable::NotLoaded,
             friends_in_flight: false,
             friends_fetched_at: None,
@@ -14162,6 +14165,7 @@ impl App {
             Action::ToggleQueuePanel => {
                 self.show_queue_panel = !self.show_queue_panel;
                 if self.show_queue_panel {
+                    self.show_now_playing_panel = false;
                     self.show_lyrics_panel = false;
                     self.show_friends_panel = false;
                     self.refresh_queue(true);
@@ -14171,6 +14175,7 @@ impl App {
                 self.leave_lyrics_fullscreen(ctx);
                 self.show_lyrics_panel = !self.show_lyrics_panel;
                 if self.show_lyrics_panel {
+                    self.show_now_playing_panel = false;
                     self.show_queue_panel = false;
                     self.show_friends_panel = false;
                     self.lyrics_following = true;
@@ -14180,6 +14185,7 @@ impl App {
             Action::ToggleFriendsPanel => {
                 self.show_friends_panel = !self.show_friends_panel;
                 if self.show_friends_panel {
+                    self.show_now_playing_panel = false;
                     self.show_queue_panel = false;
                     self.show_lyrics_panel = false;
                     self.refresh_friends();
@@ -14302,6 +14308,28 @@ impl App {
             Action::SetLibraryGrid(grid) => {
                 self.settings.sidebar_grid = grid;
                 self.mark_settings_dirty();
+            }
+            Action::SetLibraryRail(rail) => {
+                self.settings.sidebar_rail = rail;
+                self.mark_settings_dirty();
+            }
+            Action::ToggleNowPlayingPanel => {
+                self.show_now_playing_panel = !self.show_now_playing_panel;
+                if self.show_now_playing_panel {
+                    self.show_queue_panel = false;
+                    self.show_lyrics_panel = false;
+                    self.show_friends_panel = false;
+                }
+            }
+            Action::LoadNowPlayingArtist(id) => {
+                if self.network_reachable {
+                    let page = self.artist_pages.entry(id.clone()).or_default();
+                    if page.artist.needs_load() {
+                        page.artist = Loadable::Loading;
+                        self.backend.api(ApiRequest::Artist { id: id.clone() });
+                    }
+                }
+                self.request_play_counts(&format!("spotify:artist:{id}"));
             }
             Action::ToggleLibraryFolder(id) => {
                 if self.collapsed_folders.contains(&id) {

@@ -4967,13 +4967,36 @@ impl Worker {
         let events = self.events.clone();
         let waker = self.waker.clone();
         let engine = self.engine.clone();
+        let web = self.api.prerelease_http_client();
         tokio::spawn(async move {
             let result = match engine {
-                Some(engine) => engine
-                    .credits_json(&uri)
-                    .await
-                    .map(|json| json.as_ref().and_then(crate::mod_credits::parse))
-                    .map_err(|error| format!("{error:#}")),
+                Some(engine) => {
+                    // Spotify's current credits first: it knows new releases.
+                    let current = match &web {
+                        Some(web) => match tokio::time::timeout(
+                            Duration::from_secs(15),
+                            session_reads::track_credits(engine.session(), web, &uri),
+                        )
+                        .await
+                        {
+                            Ok(Ok(body)) => crate::mod_credits::parse_grouped(&body),
+                            Ok(Err(error)) => {
+                                log::info!("spotify credits {uri} (pathfinder): {error:#}");
+                                None
+                            }
+                            Err(_) => None,
+                        },
+                        None => None,
+                    };
+                    match current {
+                        Some(credits) => Ok(Some(credits)),
+                        None => engine
+                            .credits_json(&uri)
+                            .await
+                            .map(|json| json.as_ref().and_then(crate::mod_credits::parse))
+                            .map_err(|error| format!("{error:#}")),
+                    }
+                }
                 None => Err("Spotifast no tiene una sesión de Spotify para pedirlos".to_string()),
             };
             let _ = events.send(Event::Credits { uri, result });

@@ -371,6 +371,42 @@ fn collection_headers() -> reqwest::header::HeaderMap {
     headers
 }
 
+/// Mod: Spotify's persisted Pathfinder query for a song's credits, the one
+/// its apps use for "Show credits". It knows new releases the older credits
+/// endpoint does not.
+const TRACK_CREDITS_HASH: &str = "c5ac6204bd7548b8c191923166af82bd119ae3ac6d775354d56ed0dbe54bba3d";
+
+/// Mod: a song's credits through Pathfinder, as the raw answer.
+pub async fn track_credits(
+    session: &Session,
+    web: &crate::api::ApiClient,
+    uri: &str,
+) -> anyhow::Result<serde_json::Value> {
+    let login = session.login5().auth_token().await?;
+    let client_token = session.spclient().client_token().await?;
+    let query = serde_json::json!({
+        "operationName": "queryTrackCreditsGroupedModal",
+        "variables": {
+            "trackUri": uri,
+            "contributorsLimit": 100,
+            "contributorsOffset": 0,
+            "enableAiDisclosure": false
+        },
+        "extensions": {
+            "persistedQuery": {"version": 1, "sha256Hash": TRACK_CREDITS_HASH}
+        }
+    });
+    let body = web
+        .partner_request(&login.access_token, &client_token, &query)
+        .await?;
+    anyhow::ensure!(
+        body.get("errors")
+            .is_none_or(|errors| errors.is_null() || errors.as_array().is_some_and(Vec::is_empty)),
+        "Spotify could not return this song's credits"
+    );
+    Ok(body)
+}
+
 /// Spotify's persisted Pathfinder query for an album page.
 const GET_ALBUM_HASH: &str = "b9bfabef66ed756e5e13f68a942deb60bd4125ec1f1be8cc42769dc0259b4b10";
 /// Spotify's persisted Pathfinder query for an artist page's overview.

@@ -89,10 +89,92 @@ pub fn parse(json: &Value) -> Option<Credits> {
     })
 }
 
+/// Reads Spotify's current, grouped credits (`queryTrackCreditsGroupedModal`):
+/// contributors each with a role and a role group, plus the sources.
+pub fn parse_grouped(json: &Value) -> Option<Credits> {
+    let track = json.pointer("/data/trackUnion")?;
+    let title = track["name"].as_str().unwrap_or_default().to_string();
+    let mut roles: Vec<Role> = Vec::new();
+    for item in track
+        .pointer("/creditsTrait/contributors/items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(name) = item["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        else {
+            continue;
+        };
+        let group = role_label(
+            item.pointer("/roleGroup/name")
+                .and_then(Value::as_str)
+                .unwrap_or("Other"),
+        );
+        let artist_id = item["uri"]
+            .as_str()
+            .or_else(|| item.pointer("/reference/uri").and_then(Value::as_str))
+            .and_then(|uri| uri.strip_prefix("spotify:artist:"))
+            .filter(|id| !id.is_empty())
+            .map(str::to_string);
+        let role = item["role"]
+            .as_str()
+            .map(str::trim)
+            .filter(|role| !role.is_empty())
+            .map(subrole_label);
+        let index = match roles.iter().position(|held| held.title == group) {
+            Some(index) => index,
+            None => {
+                roles.push(Role {
+                    title: group,
+                    people: Vec::new(),
+                });
+                roles.len() - 1
+            }
+        };
+        let people = &mut roles[index].people;
+        // One person with several roles in a group is one line, as Spotify shows.
+        match people.iter_mut().find(|person| person.name == name) {
+            Some(person) => {
+                if let Some(role) = role
+                    && !person.roles.contains(&role)
+                {
+                    person.roles.push(role);
+                }
+                if person.artist_id.is_none() {
+                    person.artist_id = artist_id;
+                }
+            }
+            None => people.push(Person {
+                name: name.to_string(),
+                artist_id,
+                roles: role.into_iter().collect(),
+            }),
+        }
+    }
+    let sources: Vec<String> = track
+        .pointer("/creditsTrait/sources/items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|source| source["name"].as_str())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    (!roles.is_empty() || !sources.is_empty()).then_some(Credits {
+        title,
+        roles,
+        sources,
+    })
+}
+
 /// Spotify's role headings, as its Spanish client names them.
 fn role_label(title: &str) -> String {
     match title.trim().to_lowercase().as_str() {
-        "performers" | "artists" => "Intérpretes".into(),
+        "performers" | "artists" | "artist" => "Artista".into(),
         "writers" | "composition & lyrics" => "Composición y letra".into(),
         "producers" | "production & engineering" => "Producción e ingeniería".into(),
         "" => "Créditos".into(),
@@ -104,8 +186,8 @@ fn subrole_label(role: &str) -> String {
     match role.trim().to_lowercase().as_str() {
         "main artist" => "Artista principal".into(),
         "featured artist" | "featuring" => "Artista invitado".into(),
-        "composer" => "Composición".into(),
-        "lyricist" => "Letra".into(),
+        "composer" => "Compositor/a".into(),
+        "lyricist" => "Letrista".into(),
         "writer" | "songwriter" => "Compositor".into(),
         "producer" => "Producción".into(),
         "co-producer" => "Coproducción".into(),
@@ -148,11 +230,43 @@ mod tests {
         let credits = parse(&json).unwrap();
         assert_eq!(credits.title, "Disco B");
         assert_eq!(credits.roles.len(), 2);
-        assert_eq!(credits.roles[0].title, "Intérpretes");
+        assert_eq!(credits.roles[0].title, "Artista");
         assert_eq!(credits.roles[0].people[0].artist_id.as_deref(), Some("xyz"));
         assert_eq!(credits.roles[0].people[0].roles, ["Artista principal"]);
         assert_eq!(credits.roles[1].people[0].artist_id, None);
         assert_eq!(credits.sources, ["Kitty Records"]);
+    }
+
+    #[test]
+    fn reads_spotifys_grouped_credits() {
+        let json = serde_json::json!({"data": {"trackUnion": {
+            "__typename": "Track",
+            "name": "NOCHES EN TÁNGER",
+            "creditsTrait": {
+                "contributors": {"items": [
+                    {"name": "Nostos", "role": "Main Artist", "roleGroup": {"name": "Artist"}, "uri": "spotify:artist:3pll"},
+                    {"name": "caos!", "role": "Main Artist", "roleGroup": {"name": "Artist"}, "reference": {"uri": "spotify:artist:1UrG"}},
+                    {"name": "Caos Antipublic", "role": "Lyricist", "roleGroup": {"name": "Composition & Lyrics"}},
+                    {"name": "Caos Antipublic", "role": "Composer", "roleGroup": {"name": "Composition & Lyrics"}}
+                ]},
+                "sources": {"items": [{"name": "Antipublic"}]}
+            }
+        }}});
+        let credits = parse_grouped(&json).unwrap();
+        assert_eq!(credits.title, "NOCHES EN TÁNGER");
+        assert_eq!(credits.roles.len(), 2);
+        assert_eq!(credits.roles[0].title, "Artista");
+        assert_eq!(
+            credits.roles[0].people[1].artist_id.as_deref(),
+            Some("1UrG")
+        );
+        assert_eq!(credits.roles[1].title, "Composición y letra");
+        assert_eq!(credits.roles[1].people.len(), 1);
+        assert_eq!(
+            credits.roles[1].people[0].roles,
+            ["Letrista", "Compositor/a"]
+        );
+        assert_eq!(credits.sources, ["Antipublic"]);
     }
 
     #[test]

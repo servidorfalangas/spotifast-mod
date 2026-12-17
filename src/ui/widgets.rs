@@ -1313,6 +1313,15 @@ fn item_menu_at(
                 app.actions
                     .push(Action::Open(Page::Album(album.id.clone())));
             }
+            // Mod: Spotify's "Show credits".
+            if uri.starts_with("spotify:track:")
+                && menu_item(ui, &palette, Some(Icon::Info), "Ver créditos")
+            {
+                app.actions.push(Action::ShowCredits {
+                    uri: uri.clone(),
+                    title: track.name.clone(),
+                });
+            }
         }
         PlayableItem::Episode(episode) => {
             if let Some(show) = &episode.show

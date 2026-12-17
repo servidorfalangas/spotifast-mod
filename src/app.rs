@@ -754,6 +754,8 @@ pub struct App {
     pub show_friends_panel: bool,
     /// Mod: the Now playing panel on the right.
     pub show_now_playing_panel: bool,
+    /// Mod: the credits the Credits dialog shows, by track URI.
+    pub credits: Option<(String, Loadable<crate::mod_credits::Credits>)>,
     /// What friends last played. A refresh keeps the last answer on screen.
     pub friends: Loadable<Vec<crate::session_reads::FriendActivity>>,
     friends_in_flight: bool,
@@ -1519,6 +1521,7 @@ impl App {
             show_lyrics_panel: false,
             show_friends_panel: false,
             show_now_playing_panel: false,
+            credits: None,
             friends: Loadable::NotLoaded,
             friends_in_flight: false,
             friends_fetched_at: None,
@@ -3253,6 +3256,24 @@ impl App {
                     }
                     Err(error) => log::warn!("rootlist unavailable: {error}"),
                 },
+                Event::Credits { uri, result } => {
+                    if let Some((held, state)) = &mut self.credits
+                        && *held == uri
+                    {
+                        *state = match result {
+                            Ok(Some(credits)) => Loadable::Loaded(credits),
+                            Ok(None) => Loadable::Failed(
+                                "Spotify no tiene créditos para esta canción.".to_string(),
+                            ),
+                            Err(error) => {
+                                log::warn!("credits for {uri}: {error}");
+                                Loadable::Failed(
+                                    "No se han podido cargar los créditos.".to_string(),
+                                )
+                            }
+                        };
+                    }
+                }
                 Event::Lyrics { uri, result } => {
                     if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
                         self.lyrics = match result {
@@ -14308,6 +14329,17 @@ impl App {
             Action::SetLibraryGrid(grid) => {
                 self.settings.sidebar_grid = grid;
                 self.mark_settings_dirty();
+            }
+            Action::ShowCredits { uri, title } => {
+                let known = matches!(
+                    &self.credits,
+                    Some((held, Loadable::Loaded(_) | Loadable::Loading)) if *held == uri
+                );
+                if !known {
+                    self.credits = Some((uri.clone(), Loadable::Loading));
+                    self.backend.send(Command::Credits(uri.clone()));
+                }
+                self.dialog = Some(Dialog::Credits { uri, title });
             }
             Action::SetLibraryRail(rail) => {
                 self.settings.sidebar_rail = rail;

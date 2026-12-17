@@ -157,6 +157,17 @@ fn contents(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     }
     ui.add_space(22.0);
 
+    // Mod: Spotify's credits for the playing song.
+    if now.uri.starts_with("spotify:track:")
+        && theme::link(ui, "Mostrar créditos", theme::bold(14.0), palette.secondary).clicked()
+    {
+        app.actions.push(Action::ShowCredits {
+            uri: now.uri.clone(),
+            title: now.title.clone(),
+        });
+    }
+    ui.add_space(16.0);
+
     // A card about the first artist, as Spotify shows under the song.
     if let Some(id) = now.artists.first().and_then(|artist| artist.id.clone()) {
         artist_card(app, ui, &id, &palette);

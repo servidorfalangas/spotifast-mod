@@ -1128,6 +1128,11 @@ pub enum Dialog {
         duplicate_uris: Vec<String>,
     },
     Shortcuts,
+    /// Mod: a song's credits, read into `App::credits`.
+    Credits {
+        uri: String,
+        title: String,
+    },
     /// The signed-in account is not Premium, so nothing will play.
     PremiumNeeded,
     /// Introduce personal Spotify apps to eligible listeners once.
@@ -1420,6 +1425,11 @@ pub enum Action {
         sort: crate::settings::LibrarySort,
     },
     SetLibraryGrid(bool),
+    /// Mod: show a song's credits.
+    ShowCredits {
+        uri: String,
+        title: String,
+    },
     /// Mod: fold the Library into a rail of covers, or unfold it.
     SetLibraryRail(bool),
     /// Mod: open or close the Now playing panel on the right.

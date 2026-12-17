@@ -153,6 +153,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         }
                     });
                 }
+                Dialog::Credits { uri, title } => credits(app, ui, &uri, &title),
                 Dialog::Shortcuts => {
                     theme::text(ui, gettext(locale, "Keyboard shortcuts"), theme::bold(20.0), palette.text);
                     ui.add_space(12.0);
@@ -792,6 +793,118 @@ mod shortcuts_tests {
                 done.y1 <= f64::from(height),
                 "Done at {done:?} lies below a window {height} tall"
             );
+        }
+    }
+}
+
+/// Mod: a song's credits, as Spotify's "Show credits" lists them.
+fn credits(app: &mut App, ui: &mut egui::Ui, uri: &str, title: &str) {
+    let palette = app.palette;
+    egui::Sides::new().shrink_left().show(
+        ui,
+        |ui| {
+            theme::text(ui, "Créditos", theme::bold(20.0), palette.text);
+        },
+        |ui| {
+            if theme::icon_button(
+                ui,
+                theme::Icon::X,
+                18.0,
+                palette.secondary,
+                palette.text,
+                "Cerrar",
+            )
+            .clicked()
+            {
+                app.actions.push(Action::CloseDialog);
+            }
+        },
+    );
+    ui.add_space(4.0);
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(title)
+                .font(theme::regular(14.0))
+                .color(palette.secondary),
+        )
+        .wrap(),
+    );
+    ui.add_space(16.0);
+    let state = app
+        .credits
+        .as_ref()
+        .filter(|(held, _)| held == uri)
+        .map(|(_, state)| state.clone());
+    match state {
+        Some(crate::model::Loadable::Loaded(credits)) => {
+            egui::ScrollArea::vertical()
+                .id_salt("credits-scroll")
+                .max_height(420.0)
+                .show(ui, |ui| {
+                    for role in &credits.roles {
+                        theme::text(ui, role.title.clone(), theme::bold(16.0), palette.text);
+                        ui.add_space(8.0);
+                        for person in &role.people {
+                            let response = match &person.artist_id {
+                                Some(_) => {
+                                    theme::link(ui, &person.name, theme::medium(14.0), palette.text)
+                                }
+                                None => ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&person.name)
+                                            .font(theme::medium(14.0))
+                                            .color(palette.text),
+                                    )
+                                    .selectable(false),
+                                ),
+                            };
+                            if response.clicked()
+                                && let Some(id) = &person.artist_id
+                            {
+                                app.actions.push(Action::CloseDialog);
+                                app.actions
+                                    .push(Action::Open(crate::model::Page::Artist(id.clone())));
+                            }
+                            if !person.roles.is_empty() {
+                                theme::text(
+                                    ui,
+                                    person.roles.join(", "),
+                                    theme::regular(13.0),
+                                    palette.secondary,
+                                );
+                            }
+                            ui.add_space(10.0);
+                        }
+                        ui.add_space(8.0);
+                    }
+                    if !credits.sources.is_empty() {
+                        theme::text(ui, "Fuentes", theme::bold(16.0), palette.text);
+                        ui.add_space(8.0);
+                        for source in &credits.sources {
+                            theme::text(
+                                ui,
+                                source.clone(),
+                                theme::regular(14.0),
+                                palette.secondary,
+                            );
+                            ui.add_space(4.0);
+                        }
+                    }
+                });
+        }
+        Some(crate::model::Loadable::Failed(message)) => {
+            theme::text(ui, message, theme::regular(14.0), palette.secondary);
+        }
+        _ => {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().color(palette.secondary));
+                theme::text(
+                    ui,
+                    "Cargando créditos…",
+                    theme::regular(14.0),
+                    palette.secondary,
+                );
+            });
         }
     }
 }

@@ -911,6 +911,8 @@ pub enum Command {
     },
     /// The words of a track, from LRCLIB.
     Lyrics(Box<LyricsRequest>),
+    /// Mod: a song's credits, by track URI.
+    Credits(String),
     /// The account's playlist tree, folders and all, from the session.
     Rootlist,
     /// Internal: a rootlist read completed for this signed-in session.
@@ -1129,6 +1131,11 @@ pub enum Event {
     Lyrics {
         uri: String,
         result: Result<Option<crate::lyrics::Lyrics>, String>,
+    },
+    /// Mod: a song's credits; `Ok(None)` when Spotify has none.
+    Credits {
+        uri: String,
+        result: Result<Option<crate::mod_credits::Credits>, String>,
     },
     /// The account's playlist tree, folders and all, and which of its
     /// playlists take songs from this account.
@@ -2852,6 +2859,7 @@ impl Worker {
                     });
                 }
                 Command::Lyrics(request) => self.fetch_lyrics(*request),
+                Command::Credits(uri) => self.fetch_credits(uri),
                 Command::Rootlist => self.fetch_rootlist(),
                 Command::RootlistFinished { generation, result } => {
                     self.on_rootlist_finished(generation, result);
@@ -4952,6 +4960,25 @@ impl Worker {
             result,
         });
         self.start_album_type_lookup();
+    }
+
+    /// Mod: a song's credits, through the playback session's Spotify client.
+    fn fetch_credits(&self, uri: String) {
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        let engine = self.engine.clone();
+        tokio::spawn(async move {
+            let result = match engine {
+                Some(engine) => engine
+                    .credits_json(&uri)
+                    .await
+                    .map(|json| json.as_ref().and_then(crate::mod_credits::parse))
+                    .map_err(|error| format!("{error:#}")),
+                None => Err("Spotifast no tiene una sesión de Spotify para pedirlos".to_string()),
+            };
+            let _ = events.send(Event::Credits { uri, result });
+            waker.wake();
+        });
     }
 
     fn fetch_lyrics(&self, request: LyricsRequest) {

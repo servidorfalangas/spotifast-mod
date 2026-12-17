@@ -920,6 +920,31 @@ impl Engine {
         }
     }
 
+    /// Mod: Spotify's credits for a track, as the JSON its clients read;
+    /// `Ok(None)` when Spotify has none.
+    pub async fn credits_json(&self, track_uri: &str) -> Result<Option<serde_json::Value>> {
+        let Some(id) = track_uri.strip_prefix("spotify:track:") else {
+            return Ok(None);
+        };
+        let endpoint = crate::mod_credits::endpoint(id);
+        match self
+            .session
+            .spclient()
+            .request_as_json(&reqwest::Method::GET, &endpoint, None, None)
+            .await
+        {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+            Err(error) if error.kind == ErrorKind::NotFound => {
+                log::info!("spotify credits {track_uri}: not found ({error})");
+                Ok(None)
+            }
+            Err(error) => {
+                log::info!("spotify credits {track_uri}: failed ({error})");
+                Err(anyhow!("spotify credits: {error}"))
+            }
+        }
+    }
+
     /// The track's album cover, which the lyrics request names.
     async fn album_cover(&self, id: &SpotifyId) -> Option<FileId> {
         let uri = SpotifyUri::Track { id: *id };

@@ -1,0 +1,137 @@
+name: Spotifast mod
+
+# Every day, and whenever the mod changes, put the mod (this repository's
+# src/) on top of the newest Spotifast release from crmne/spotifast, build it
+# for Windows and publish it as a release of this repository. The PC's
+# update script downloads the newest release from here.
+#
+# If the mod no longer fits the new release (a merge conflict) or the build
+# fails, nothing is published, so the PC keeps the version it has.
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: spotifast-mod
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  UPSTREAM: https://github.com/crmne/spotifast
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      target: ${{ steps.plan.outputs.target }}
+      release: ${{ steps.plan.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=$(cat UPSTREAM_BASE)
+          # The newest stable release (vX.Y.Z, no -rc or similar).
+          tag=$(git ls-remote --tags --refs "$UPSTREAM" 'v*' \
+            | awk '{print $2}' | sed 's#refs/tags/##' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          git clone -q --filter=blob:none "$UPSTREAM" upstream
+          # The mod was made on a commit after that release: build there
+          # until a newer release comes out.
+          if git -C upstream merge-base --is-ancestor "$tag" "$base"; then
+            target=$base
+            label="${tag}+$(git -C upstream rev-parse --short=7 "$base")"
+          else
+            target=$(git -C upstream rev-parse "$tag^{commit}")
+            label="$tag"
+          fi
+          mod=$(git rev-parse --short=8 HEAD:src)
+          release="${label}-mod-${mod}"
+          release=${release//+/-}
+          if git ls-remote --exit-code --tags origin "refs/tags/$release" >/dev/null; then
+            echo "Ya publicado: $release"
+            build=false
+          else
+            echo "Hay que publicar: $release"
+            build=true
+          fi
+          {
+            echo "build=$build"
+            echo "target=$target"
+            echo "release=$release"
+          } >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: windows-latest
+    env:
+      CMAKE_GENERATOR: Ninja
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: mod
+      - name: Put the mod on top of the Spotifast release
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone -q --filter=blob:none "$UPSTREAM" app
+          cd app
+          git config user.name "spotifast-mod"
+          git config user.email "spotifast-mod@users.noreply.github.com"
+          base=$(cat ../mod/UPSTREAM_BASE)
+          target="${{ needs.plan.outputs.target }}"
+          git checkout -q -b mod "$base"
+          rm -rf src
+          cp -r ../mod/src src
+          git add -A
+          git commit -q -m "Spotifast mod"
+          if [ "$target" != "$base" ]; then
+            git rebase --onto "$target" "$base" mod
+          fi
+          git log --oneline -2
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Target for the pinned toolchain
+        working-directory: app
+        run: rustup target add x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-x64
+          workspaces: app
+      - name: GLEW for libprojectM
+        run: vcpkg install glew:x64-windows-static
+      - name: MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build
+        working-directory: app
+        run: cargo build --release --target x86_64-pc-windows-msvc
+      - name: Check the binary starts
+        working-directory: app
+        shell: pwsh
+        run: '& target\x86_64-pc-windows-msvc\release\spotifast.exe --version'
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          release="${{ needs.plan.outputs.release }}"
+          cp app/target/x86_64-pc-windows-msvc/release/spotifast.exe spotifast.exe
+          gh release create "$release" spotifast.exe \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$release" \
+            --notes "Spotifast con el mod (panel Sonando ahora y biblioteca solo con portadas), sobre ${{ needs.plan.outputs.target }} de crmne/spotifast."

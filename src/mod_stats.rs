@@ -49,14 +49,15 @@ pub enum Span {
     #[default]
     Month,
     HalfYear,
-    All,
+    /// The longest Spotify's own rankings reach.
+    Year,
 }
 
 impl Span {
     pub const ALL: [(Self, &'static str); 3] = [
         (Self::Month, "4 semanas"),
         (Self::HalfYear, "6 meses"),
-        (Self::All, "Todo"),
+        (Self::Year, "1 año"),
     ];
 
     fn since(self, now: i64) -> i64 {
@@ -64,7 +65,17 @@ impl Span {
         match self {
             Self::Month => now - 28 * DAY,
             Self::HalfYear => now - 182 * DAY,
-            Self::All => i64::MIN,
+            Self::Year => now - 365 * DAY,
+        }
+    }
+
+    /// The same span in Spotify's own rankings.
+    pub fn period(self) -> crate::model::TopPeriod {
+        use crate::model::TopPeriod;
+        match self {
+            Self::Month => TopPeriod::ShortTerm,
+            Self::HalfYear => TopPeriod::MediumTerm,
+            Self::Year => TopPeriod::LongTerm,
         }
     }
 }
@@ -147,6 +158,18 @@ impl Stats {
         self.plays.len()
     }
 
+    /// When the first play counted here was, in Unix seconds.
+    pub fn first(&self) -> Option<i64> {
+        self.plays.iter().map(|play| play.at).min()
+    }
+
+    /// Whether everything counted fits in the shortest span, so the longer
+    /// ones cannot show anything else yet.
+    pub fn all_recent(&self, now: i64) -> bool {
+        self.first()
+            .is_some_and(|first| first >= Span::Month.since(now))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.plays.is_empty()
     }
@@ -208,6 +231,30 @@ impl Stats {
     }
 }
 
+/// The local day a Unix time falls in, as "22 de diciembre".
+pub fn local_day(at: i64) -> String {
+    const MONTHS: [&str; 12] = [
+        "enero",
+        "febrero",
+        "marzo",
+        "abril",
+        "mayo",
+        "junio",
+        "julio",
+        "agosto",
+        "septiembre",
+        "octubre",
+        "noviembre",
+        "diciembre",
+    ];
+    jiff::Timestamp::from_second(at)
+        .map(|time| {
+            let day = time.to_zoned(jiff::tz::TimeZone::system());
+            format!("{} de {}", day.day(), MONTHS[day.month() as usize - 1])
+        })
+        .unwrap_or_default()
+}
+
 /// The local hour a Unix time falls in.
 pub fn local_hour(at: i64) -> usize {
     jiff::Timestamp::from_second(at)
@@ -235,8 +282,10 @@ mod tests {
     #[test]
     fn ranks_songs_and_artists_within_the_span() {
         let mut stats = Stats::default();
-        let now = 100 * 86_400;
+        let now = 500 * 86_400;
         stats.record(play(1, "old", "Z"));
+        stats.record(play(now - 300 * 86_400, "lastyear", "Z"));
+        assert!(!stats.all_recent(now));
         stats.record(play(now - 50, "a", "X"));
         stats.record(play(now - 40, "b", "X"));
         stats.record(play(now - 30, "b", "X"));
@@ -247,7 +296,8 @@ mod tests {
         assert_eq!(month.top_songs[1].name, "c", "equals: the one heard last");
         assert_eq!(month.top_artists[0].plays, 3);
         assert_eq!(month.hours[21], 4);
-        assert_eq!(stats.summary(Span::All, now, |_| 0).plays, 5);
+        assert_eq!(stats.summary(Span::HalfYear, now, |_| 0).plays, 4);
+        assert_eq!(stats.summary(Span::Year, now, |_| 0).plays, 5);
     }
 
     #[test]

@@ -2,7 +2,8 @@
 //! (github.com/servidorfalangas/spotifast-mod), built there each day on top
 //! of the newest Spotifast release.
 //!
-//! Each start checks once, in the background. A newer build is downloaded,
+//! Each start checks once, in the background, and nothing looks for updates
+//! while Spotifast is closed. A newer build is downloaded,
 //! checked against the SHA-256 GitHub publishes for it, and swapped in for
 //! the running executable (Windows lets a running .exe be renamed), so the
 //! next start runs it. Nothing happens in a build made without
@@ -64,13 +65,16 @@ pub fn spawn() {
     if let Some(current) = RELEASE {
         let _ = std::thread::Builder::new()
             .name("mod-update".into())
-            .spawn(move || match windows::run(current) {
-                Ok(Some(tag)) => {
-                    log::info!("mod update: {tag} installed, used from the next start");
-                    let _ = READY.set(tag);
+            .spawn(move || {
+                windows::drop_background_check();
+                match windows::run(current) {
+                    Ok(Some(tag)) => {
+                        log::info!("mod update: {tag} installed, used from the next start");
+                        let _ = READY.set(tag);
+                    }
+                    Ok(None) => log::info!("mod update: up to date ({current})"),
+                    Err(error) => log::warn!("mod update failed: {error:#}"),
                 }
-                Ok(None) => log::info!("mod update: up to date ({current})"),
-                Err(error) => log::warn!("mod update failed: {error:#}"),
             });
     }
 }
@@ -84,6 +88,38 @@ mod windows {
     const LATEST: &str =
         "https://api.github.com/repos/servidorfalangas/spotifast-mod/releases/latest";
     const ASSET: &str = "spotifast.exe";
+
+    /// The scheduled task and the sign-in shortcut that the first builds
+    /// came with looked for updates every six hours, Spotifast open or not.
+    /// Each start does it now, so both go. Neither being there is the
+    /// normal case.
+    pub fn drop_background_check() {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const NAME: &str = "Spotifast mod - actualizar";
+        let task = |args: &[&str]| {
+            std::process::Command::new("schtasks.exe")
+                .args(args)
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .is_ok_and(|output| output.status.success())
+        };
+        if task(&["/Query", "/TN", NAME]) {
+            if task(&["/Delete", "/F", "/TN", NAME]) {
+                log::info!("mod update: the six-hourly check is gone");
+            } else {
+                log::warn!("mod update: the six-hourly check could not be removed");
+            }
+        }
+        if let Some(roaming) = std::env::var_os("APPDATA") {
+            let link = std::path::Path::new(&roaming)
+                .join(r"Microsoft\Windows\Start Menu\Programs\Startup")
+                .join(format!("{NAME}.lnk"));
+            if link.exists() && std::fs::remove_file(&link).is_ok() {
+                log::info!("mod update: the sign-in check is gone");
+            }
+        }
+    }
 
     pub fn run(current: &str) -> Result<Option<String>> {
         let exe = std::env::current_exe().context("finding the running executable")?;
@@ -140,8 +176,8 @@ mod windows {
             let _ = std::fs::rename(&old, &exe);
             return Err(error).context("putting the new version in place");
         }
-        // The PC's scheduled script reads here which version is installed:
-        // without it, it would download this same one again.
+        // The script that updates by hand reads here which version is
+        // installed: without it, it would download this same one again.
         if let Err(error) = std::fs::write(dir.join("mod-version.txt"), tag) {
             log::warn!("mod update: unable to note the version: {error}");
         }

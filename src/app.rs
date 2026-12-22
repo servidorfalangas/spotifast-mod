@@ -758,6 +758,8 @@ pub struct App {
     pub sleep: Option<crate::model::Sleep>,
     /// Mod: the listening statistics.
     pub stats: crate::mod_stats::Stats,
+    /// Mod: Spotify's own ranking of artists for each [`TopPeriod`].
+    pub stats_artists: [Loadable<Vec<Artist>>; 3],
     /// Mod: the background update's toast has been shown.
     pub mod_update_toasted: bool,
     /// Mod: the credits the Credits dialog shows, by track URI.
@@ -1533,6 +1535,7 @@ impl App {
             show_now_playing_panel: now_playing_open,
             sleep: None,
             stats,
+            stats_artists: Default::default(),
             mod_update_toasted: false,
             credits: HashMap::new(),
             artist_about: HashMap::new(),
@@ -4079,6 +4082,7 @@ impl App {
         self.friends_in_flight = false;
         self.friends_fetched_at = None;
         self.friends_generation += 1;
+        self.stats_artists = Default::default();
         // Answers still on their way belong to the signed-out account's
         // Home.
         self.home = HomeData {
@@ -7398,6 +7402,45 @@ impl App {
         });
     }
 
+    /// Mod: asks Spotify for the statistics window's rankings of one period,
+    /// unless they are here or on their way. The songs are the ones Home
+    /// shows, so they are kept where Home looks for them.
+    pub fn request_stats(&mut self, period: TopPeriod) {
+        if !self.network_reachable {
+            return;
+        }
+        let idx = period.index();
+        let missing = |held: bool, loading: bool| !held && !loading;
+        let artists = &self.stats_artists[idx];
+        if missing(
+            artists.get().is_some(),
+            matches!(artists, Loadable::Loading),
+        ) {
+            self.stats_artists[idx] = Loadable::Loading;
+            self.backend.api(ApiRequest::StatsArtists { period });
+        }
+        let songs = &self.home.top_tracks_by_period[idx];
+        if missing(songs.get().is_some(), matches!(songs, Loadable::Loading)) {
+            let generation = self
+                .home
+                .top_tracks_generations
+                .iter()
+                .copied()
+                .max()
+                .unwrap_or(0)
+                .max(self.home.generation)
+                + 1;
+            self.home.top_tracks_generations[idx] = generation;
+            self.home.top_tracks_by_period[idx] = Loadable::Loading;
+            self.backend.api(ApiRequest::TopTracks {
+                period,
+                offset: 0,
+                full: false,
+                generation,
+            });
+        }
+    }
+
     pub fn set_top_period(&mut self, period: TopPeriod) {
         self.home.top_period_selected = true;
         if self.home.top_period == period {
@@ -9266,6 +9309,9 @@ impl App {
                         }
                     }
                 }
+            }
+            ApiResponse::StatsArtists { period, result } => {
+                self.stats_artists[period.index()].refresh(result);
             }
             ApiResponse::TopArtists { generation, result } => {
                 if generation != self.home.generation {

@@ -2,9 +2,10 @@
 
 use egui::{Align2, CornerRadius, Rect, Sense, pos2, vec2};
 
+use crate::api::models::pick_image;
 use crate::app::App;
-use crate::mod_stats::{Row, Span, Summary, local_hour};
-use crate::model::{Action, Page, Sleep};
+use crate::mod_stats::{Row, Span, Summary, local_day, local_hour};
+use crate::model::{Action, Loadable, Page, Sleep};
 use crate::theme::{self, Icon, Palette};
 
 use super::widgets;
@@ -38,20 +39,15 @@ fn length(minutes: u32) -> String {
 pub fn dialog(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     heading(app, ui, "Tus estadísticas");
-    if app.stats.is_empty() {
-        widgets::empty_state(
-            ui,
-            &palette,
-            Icon::Music,
-            "Todavía no hay nada que contar",
-            "Cuenta cada canción que escuches al menos 30 segundos.",
-        );
-        return;
-    }
     let span_id = egui::Id::unique("mod-stats-span");
     let mut span = ui
         .data(|data| data.get_temp::<Span>(span_id))
         .unwrap_or_default();
+    // Asked when the window opens and when another span is chosen, so an
+    // answer that failed is not asked for again on every frame.
+    let asked_id = egui::Id::unique("mod-stats-asked");
+    let frame = ui.ctx().cumulative_frame_nr();
+    let asked = ui.data(|data| data.get_temp::<(Span, u64)>(asked_id));
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         for (value, label) in Span::ALL {
@@ -60,8 +56,15 @@ pub fn dialog(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     });
-    ui.data_mut(|data| data.insert_temp(span_id, span));
+    if !asked.is_some_and(|(held, last)| held == span && last + 2 >= frame) {
+        app.request_stats(span.period());
+    }
+    ui.data_mut(|data| {
+        data.insert_temp(span_id, span);
+        data.insert_temp(asked_id, (span, frame));
+    });
     ui.add_space(14.0);
+    let now = jiff::Timestamp::now().as_second();
     // Counting thousands of plays on every frame would be wasted work: the
     // answer is kept until the span or the number of plays changes.
     let key = (span, app.stats.len());
@@ -73,47 +76,107 @@ pub fn dialog(app: &mut App, ui: &mut egui::Ui) {
     let summary = match held {
         Some((_, summary)) => summary,
         None => {
-            let now = jiff::Timestamp::now().as_second();
             let summary = std::sync::Arc::new(app.stats.summary(span, now, local_hour));
             ui.data_mut(|data| data.insert_temp(held_id, (key, summary.clone())));
             summary
         }
     };
-    figures(ui, &palette, &summary);
-    ui.add_space(18.0);
+    let period = span.period().index();
+    let songs = spotify_rows(&app.home.top_tracks_by_period[period], |track| Row {
+        name: track.name.clone(),
+        detail: track
+            .artists
+            .iter()
+            .map(|artist| artist.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+        image: track
+            .album
+            .as_ref()
+            .and_then(|album| pick_image(&album.images, 80))
+            .map(str::to_string),
+        target: Some(track.uri.clone()),
+        plays: 0,
+    });
+    let artists = spotify_rows(&app.stats_artists[period], |artist| Row {
+        name: artist.name.clone(),
+        detail: String::new(),
+        image: pick_image(&artist.images, 80).map(str::to_string),
+        target: Some(artist.id.clone()),
+        plays: 0,
+    });
     egui::ScrollArea::vertical()
-        .id_salt("mod-stats-scroll")
-        .max_height(430.0)
+        // Each span starts at its top.
+        .id_salt(("mod-stats-scroll", period))
+        .max_height(520.0)
         .show(ui, |ui| {
             // Room for the scroll bar, which would cover the figures.
             ui.set_width(ui.available_width() - 14.0);
-            ranking(
-                app,
-                ui,
-                "Canciones que más suenas",
-                &summary.top_songs,
-                false,
+            for (title, rows, here, of_artists) in [
+                ("Tus canciones", songs, &summary.top_songs, false),
+                ("Tus artistas", artists, &summary.top_artists, true),
+            ] {
+                match rows {
+                    Some(Ok(rows)) if !rows.is_empty() => {
+                        ranking(app, ui, title, &rows, of_artists);
+                    }
+                    None => {
+                        theme::text(ui, title, theme::bold(16.0), palette.text);
+                        ui.add_space(6.0);
+                        widgets::loading_row(ui, &palette, app.locale);
+                    }
+                    // Without Spotify's answer, what was counted here.
+                    _ => ranking(app, ui, title, here, of_artists),
+                }
+                ui.add_space(18.0);
+            }
+            theme::text(ui, "En este ordenador", theme::bold(16.0), palette.text);
+            ui.add_space(4.0);
+            let since = match app.stats.first() {
+                None => "Todavía no he contado ninguna canción: cuenta cada una que escuches \
+                         al menos 30 segundos."
+                    .to_string(),
+                Some(first) if app.stats.all_recent(now) => format!(
+                    "Cuento desde el {}, así que de momento sale lo mismo en los tres periodos.",
+                    local_day(first)
+                ),
+                Some(first) => format!("Cuento desde el {}.", local_day(first)),
+            };
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(since)
+                        .font(theme::regular(13.0))
+                        .color(palette.secondary),
+                )
+                .wrap(),
             );
-            ui.add_space(14.0);
-            ranking(
-                app,
-                ui,
-                "Artistas que más suenas",
-                &summary.top_artists,
-                true,
-            );
-            ui.add_space(14.0);
-            theme::text(ui, "A qué horas escuchas", theme::bold(16.0), palette.text);
-            ui.add_space(10.0);
-            hours(ui, &palette, &summary.hours);
-            ui.add_space(10.0);
-            theme::text(
-                ui,
-                "Solo cuenta lo que suena en este ordenador, y no sale de él.",
-                theme::regular(13.0),
-                palette.secondary,
-            );
+            if !app.stats.is_empty() {
+                ui.add_space(10.0);
+                figures(ui, &palette, &summary);
+                ui.add_space(16.0);
+                theme::text(
+                    ui,
+                    "A qué horas escuchas",
+                    theme::semibold(14.0),
+                    palette.text,
+                );
+                ui.add_space(10.0);
+                hours(ui, &palette, &summary.hours);
+            }
+            ui.add_space(6.0);
         });
+}
+
+/// Spotify's ranking as rows: `None` while it is on its way.
+fn spotify_rows<T>(
+    held: &Loadable<Vec<T>>,
+    row: impl Fn(&T) -> Row,
+) -> Option<Result<Vec<Row>, ()>> {
+    match held {
+        Loadable::Loaded(items) => Some(Ok(items.iter().take(10).map(row).collect())),
+        Loadable::Failed(_) | Loadable::NotLoaded => Some(Err(())),
+        Loadable::Loading => None,
+    }
 }
 
 fn figures(ui: &mut egui::Ui, palette: &Palette, summary: &Summary) {
@@ -186,11 +249,16 @@ fn ranking(app: &mut App, ui: &mut egui::Ui, title: &str, rows: &[Row], artists:
                 if artists { Icon::User } else { Icon::Music },
                 Some(app.backend.art()),
             );
-            let plays = format!("{} veces", row.plays);
+            // Spotify ranks, but does not say how many times.
+            let plays = match row.plays {
+                0 => String::new(),
+                1 => "1 vez".to_string(),
+                plays => format!("{plays} veces"),
+            };
             let plays = ui.painter().text(
                 pos2(rect.right() - 12.0, middle),
                 Align2::RIGHT_CENTER,
-                if row.plays == 1 { "1 vez" } else { &plays },
+                plays,
                 theme::medium(13.0),
                 palette.secondary,
             );

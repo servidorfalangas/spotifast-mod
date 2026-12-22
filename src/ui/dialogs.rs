@@ -24,6 +24,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // Mod: "About the artist" is wide, as in Spotify.
     let inner_width = if matches!(dialog, Dialog::ArtistAbout { .. }) {
         640.0_f32.min(ctx.content_rect().width() - 96.0).max(420.0)
+    } else if matches!(dialog, Dialog::Shortcuts) {
+        // The longest descriptions ran out of the window.
+        580.0_f32.min(ctx.content_rect().width() - 96.0).max(420.0)
     } else {
         420.0
     };

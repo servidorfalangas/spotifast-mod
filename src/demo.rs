@@ -1511,6 +1511,27 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     app.remote = None;
                 }
             }
+            "stats" => {
+                // Invented listening, heavier in the evenings.
+                let songs = ["Rosewood", "Kerala", "Break Apart", "Linked", "Outlier", "Cirrus"];
+                let artists = ["Bonobo", "Bonobo", "Rhye", "Bonobo", "Moderat", "Kiasmos"];
+                let now = jiff::Timestamp::now().as_second();
+                app.stats = Default::default();
+                for index in 0..240_i64 {
+                    let song = ((index * index) % 11 % 6) as usize;
+                    app.stats.record(crate::mod_stats::Play {
+                        at: now - index * 9_000 - (index % 5) * 1_700,
+                        uri: format!("spotify:track:demo{song}"),
+                        song: songs[song].into(),
+                        artist: artists[song].into(),
+                        artist_id: None,
+                        album: String::new(),
+                        image: None,
+                        ms: 214_000,
+                    });
+                }
+                app.dialog = Some(Dialog::Stats);
+            }
             "devices" => app.show_devices = true,
             // Home while Spotify has yet to answer for its shelves.
             "home-loading" => {

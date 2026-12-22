@@ -4129,3 +4129,32 @@ msgid ""
 "virtual machine does not provide one. Install the graphics driver, or turn "
 "on GPU acceleration for the virtual machine. Open {url} to read more?"
 msgstr ""
+
+#: src/ui/collection.rs
+msgctxt "column heading"
+msgid "TITLE"
+msgstr ""
+
+#: src/ui/collection.rs
+msgctxt "column heading"
+msgid "ALBUM"
+msgstr ""
+
+#: src/ui/collection.rs
+msgctxt "column heading"
+msgid "ADDED BY"
+msgstr ""
+
+#: src/ui/collection.rs
+msgctxt "column heading"
+msgid "DATE ADDED"
+msgstr ""
+
+#: src/ui/collection.rs
+msgctxt "column heading"
+msgid "PLAYS"
+msgstr ""
+
+#: src/ui/winamp/milkdrop.rs
+msgid "Full screen with lyrics"
+msgstr ""

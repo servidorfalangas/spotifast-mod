@@ -25,12 +25,13 @@ fn heading(app: &mut App, ui: &mut egui::Ui, title: &str) {
     ui.add_space(12.0);
 }
 
-/// "3 h 20 min", or minutes alone under an hour.
+/// "3 h 20", or minutes alone under an hour. From ten hours on the
+/// minutes say little and would not fit their box.
 fn length(minutes: u32) -> String {
     match (minutes / 60, minutes % 60) {
         (0, minutes) => format!("{minutes} min"),
-        (hours, 0) => format!("{hours} h"),
-        (hours, minutes) => format!("{hours} h {minutes} min"),
+        (hours, minutes) if hours < 10 && minutes > 0 => format!("{hours} h {minutes:02}"),
+        (hours, _) => format!("{hours} h"),
     }
 }
 
@@ -84,7 +85,8 @@ pub fn dialog(app: &mut App, ui: &mut egui::Ui) {
         .id_salt("mod-stats-scroll")
         .max_height(430.0)
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
+            // Room for the scroll bar, which would cover the figures.
+            ui.set_width(ui.available_width() - 14.0);
             ranking(
                 app,
                 ui,
@@ -121,7 +123,7 @@ fn figures(ui: &mut egui::Ui, palette: &Palette, summary: &Summary) {
         ui.spacing_mut().item_spacing.x = gap;
         for (figure, label) in [
             (length(summary.minutes), "escuchando"),
-            (summary.plays.to_string(), "reproducciones"),
+            (summary.plays.to_string(), "escuchas"),
             (summary.songs.to_string(), "canciones"),
             (summary.artists.to_string(), "artistas"),
         ] {

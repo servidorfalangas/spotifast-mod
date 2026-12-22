@@ -396,15 +396,29 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // keep room for it (`least_width`).
             let lead = width - ui.available_width() + window_controls.topbar_width;
             ui.ctx().data_mut(|data| data.insert_temp(lead_id(), lead));
-            let fit = topbar_fit(search_room, controls, badges(true), badges(false));
+            // Mod: the Home button beside the field takes its share first, so
+            // the badges give up their labels before they cover the field.
+            let home = if app.settings.sidebar_visible {
+                SPOTIFY_HOME_SIZE + ITEM_SPACING
+            } else {
+                0.0
+            };
+            let fit = topbar_fit(
+                (search_room - home).max(0.0),
+                controls,
+                badges(true),
+                badges(false),
+            );
             // Mod: as in Spotify, a Home button and a search field of a fixed
             // width, centred in the window when there is room.
             let search_width = fit.search.min(SPOTIFY_SEARCH_WIDTH);
             if app.settings.sidebar_visible {
-                let group = SPOTIFY_HOME_SIZE + ITEM_SPACING + search_width;
+                let group = home + search_width;
                 let centred = ui.max_rect().left() + (width - group) / 2.0;
-                let room_right =
-                    ui.max_rect().right() - window_controls.topbar_width - controls - badges(true);
+                let room_right = ui.max_rect().right()
+                    - window_controls.topbar_width
+                    - controls
+                    - badges(fit.labels);
                 let left = centred.min(room_right - group).max(ui.cursor().left());
                 ui.add_space(left - ui.cursor().left());
                 if spotify_home_button(
@@ -575,6 +589,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             &gettext(locale, "Settings"),
                         ) {
                             app.actions.push(Action::Open(Page::Settings));
+                        }
+                        if super::widgets::menu_item(
+                            ui,
+                            &palette,
+                            Some(Icon::Clock),
+                            "Tus estadísticas",
+                        ) {
+                            app.actions
+                                .push(Action::ShowDialog(crate::model::Dialog::Stats));
                         }
                         if super::widgets::menu_item(
                             ui,

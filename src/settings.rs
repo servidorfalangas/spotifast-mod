@@ -15,6 +15,8 @@ pub enum LibraryShelf {
     Albums,
     Artists,
     Podcasts,
+    /// Mod: playlists, albums and artists together, as Spotify shows them.
+    All,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,7 +33,8 @@ pub enum LibrarySort {
 impl LibrarySort {
     pub fn supports(self, shelf: LibraryShelf) -> bool {
         match self {
-            Self::RecentlyPlayed | Self::Name | Self::Library => true,
+            Self::RecentlyPlayed | Self::Name => true,
+            Self::Library => shelf != LibraryShelf::All,
             Self::RecentlyAdded => matches!(shelf, LibraryShelf::Albums | LibraryShelf::Podcasts),
             Self::Local | Self::Spotify => shelf == LibraryShelf::Playlists,
         }
@@ -337,6 +340,8 @@ pub struct Settings {
     pub sidebar_grid: bool,
     /// Mod: fold the Library into a narrow rail of covers only.
     pub sidebar_rail: bool,
+    /// Mod: the Now playing panel was left open.
+    pub now_playing_open: bool,
     pub sidebar_width: f32,
     pub lyrics_width: f32,
     pub queue_width: f32,
@@ -535,6 +540,7 @@ impl Default for Settings {
             sidebar_compact: false,
             sidebar_grid: false,
             sidebar_rail: false,
+            now_playing_open: false,
             sidebar_width: 250.0,
             lyrics_width: 360.0,
             queue_width: 360.0,

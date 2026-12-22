@@ -336,7 +336,11 @@ pub(crate) fn selected_sort(app: &App, shelf: Filter) -> LibrarySort {
         return sort;
     }
     if shelf != Filter::Playlists {
-        LibrarySort::Library
+        if shelf == Filter::All {
+            LibrarySort::RecentlyPlayed
+        } else {
+            LibrarySort::Library
+        }
     } else if !app.settings.sidebar_order.is_empty() {
         LibrarySort::Local
     } else if app
@@ -755,6 +759,89 @@ fn playlist_rows(app: &App, sort: LibrarySort, needle: &str, entries: &mut Vec<E
     }
 }
 
+/// Asks for the saved albums, and with `whole` for every page of them.
+fn load_albums(app: &mut App, whole: bool) {
+    let albums = &app.library.albums;
+    if !albums.loading
+        && albums.error.is_none()
+        && (!albums.loaded_once || (whole && albums.can_load_more()))
+    {
+        app.actions.push(Action::LoadMore(Page::Albums));
+    }
+}
+
+/// Asks for the followed artists, and with `whole` for every page of them.
+fn load_artists(app: &mut App, whole: bool) {
+    let artists = &app.library.artists;
+    if !artists.loading
+        && artists.error.is_none()
+        && (!artists.loaded_once || (whole && artists.can_load_more()))
+    {
+        app.actions.push(Action::LoadMore(Page::Artists));
+    }
+}
+
+/// The saved albums that match `needle`.
+fn album_rows(app: &App, art: EntryArt, needle: &str, entries: &mut Vec<Entry>) {
+    for saved in &app.library.albums.items {
+        let album = &saved.album;
+        if !needle.is_empty()
+            && !album.name.to_lowercase().contains(needle)
+            && !album
+                .artists
+                .iter()
+                .any(|a| a.name.to_lowercase().contains(needle))
+        {
+            continue;
+        }
+        let artists =
+            crate::api::models::join_names(album.artists.iter().map(|artist| artist.name.as_str()));
+        entries.push(Entry {
+            image: pick_image(&album.images, art.row).map(str::to_string),
+            grid_image: pick_image(&album.images, art.grid).map(str::to_string),
+            name: album.name.clone(),
+            subtitle: format!("{} • {artists}", app.album_kind_label(album)),
+            grid_subtitle: artists,
+            page: Page::Album(album.id.clone()),
+            uri: album.uri.clone(),
+            round: false,
+            liked: false,
+            owned: false,
+            editable: false,
+            playlist_index: None,
+            folder: None,
+            depth: 0,
+            added_at: saved_time(saved.added_at.as_deref()),
+        });
+    }
+}
+
+/// The followed artists that match `needle`.
+fn artist_rows(app: &App, art: EntryArt, needle: &str, entries: &mut Vec<Entry>) {
+    for artist in &app.library.artists.items {
+        if !needle.is_empty() && !artist.name.to_lowercase().contains(needle) {
+            continue;
+        }
+        entries.push(Entry {
+            image: pick_image(&artist.images, art.row).map(str::to_string),
+            grid_image: pick_image(&artist.images, art.grid).map(str::to_string),
+            name: artist.name.clone(),
+            subtitle: gettext(app.locale, "Artist").into_owned(),
+            grid_subtitle: String::new(),
+            page: Page::Artist(artist.id.clone()),
+            uri: artist.uri.clone(),
+            round: true,
+            liked: false,
+            owned: false,
+            editable: false,
+            playlist_index: None,
+            folder: None,
+            depth: 0,
+            added_at: None,
+        });
+    }
+}
+
 /// Playlist rows in account order, including collapsible folders (#95).
 /// With the By You filter only owned playlists are shown; folders left
 /// empty are hidden and their counts reflect the visible rows.
@@ -998,36 +1085,11 @@ fn playlist_entry(
     }
 }
 
-fn nav_row(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    icon: Icon,
-    label: &str,
-    active: bool,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
-    if ui.is_rect_visible(rect) {
-        let color = if active || response.hovered() {
-            palette.text
-        } else {
-            palette.secondary
-        };
-        let icon_rect =
-            Rect::from_center_size(pos2(rect.left() + 22.0, rect.center().y), Vec2::splat(22.0));
-        icon.image(color, 22.0).paint_at(ui, icon_rect);
-        ui.painter().text(
-            pos2(rect.left() + 46.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            theme::bold(15.0),
-            color,
-        );
-    }
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, label)
-    });
-    theme::focus_ring(ui, &response);
-    response
+/// Mod: the Library opens with everything in it. The tests that are about the
+/// playlist shelf (its order, folders and By You) pick that shelf first.
+#[cfg(test)]
+pub(crate) fn choose_playlists(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique("sidebar-filter"), Filter::Playlists));
 }
 
 /// Draw Library navigation, shelf controls, search, and the visible rows.
@@ -1088,37 +1150,8 @@ fn rail_button(
 fn rail_contents(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
-    let page = app.page().clone();
+    // Mod: Home and Search live in the bar above, as in Spotify.
     ui.add_space(4.0);
-    if rail_button(
-        ui,
-        &palette,
-        Icon::House,
-        &gettext(locale, "Home"),
-        page == Page::Home,
-    )
-    .clicked()
-    {
-        app.actions.push(Action::Open(Page::Home));
-    }
-    if rail_button(
-        ui,
-        &palette,
-        Icon::Search,
-        &gettext(locale, "Search"),
-        page == Page::Search,
-    )
-    .clicked()
-    {
-        app.actions.push(Action::FocusSearch);
-    }
-    ui.add_space(8.0);
-    ui.painter().hline(
-        ui.max_rect().x_range().shrink(4.0),
-        ui.cursor().top(),
-        egui::Stroke::new(1.0, palette.outline),
-    );
-    ui.add_space(8.0);
     if rail_button(ui, &palette, Icon::Library, "Expandir biblioteca", false).clicked() {
         app.actions.push(Action::SetLibraryRail(false));
     }
@@ -1139,11 +1172,17 @@ fn rail_contents(app: &mut App, ui: &mut egui::Ui) {
     }
     ui.add_space(6.0);
 
-    let sort = selected_sort(app, Filter::Playlists);
+    // Mod: the rail holds what the unfolded Library shows with no filter.
+    let sort = selected_sort(app, Filter::All);
+    load_albums(app, true);
+    load_artists(app, true);
+    let art = EntryArt::of(app);
     let mut entries: Vec<Entry> = Vec::new();
     playlist_rows(app, sort, "", &mut entries);
-    order_entries(app, Filter::Playlists, sort, &mut entries);
-    let custom_order = sort == LibrarySort::Local;
+    album_rows(app, art, "", &mut entries);
+    artist_rows(app, art, "", &mut entries);
+    order_entries(app, Filter::All, sort, &mut entries);
+    let custom_order = false;
     let playing_context = app.playing_context_uri();
     let context_playing = app.believed_playing();
     let current_page = app.page().clone();
@@ -1160,7 +1199,9 @@ fn rail_contents(app: &mut App, ui: &mut egui::Ui) {
             ) {
                 super::widgets::loading_row(ui, &palette, app.locale);
             }
-            for entry in &entries {
+            // Only the rows in sight are built, however long the Library is.
+            super::widgets::virtual_rows(ui, entries.len(), RAIL_ROW, |ui, index| {
+                let entry = &entries[index];
                 let active = entry.folder.is_none() && entry.page == current_page;
                 let current = entry_is_playing_context(entry, playing_context.as_deref());
                 let playing = context_playing && current;
@@ -1231,50 +1272,21 @@ fn rail_contents(app: &mut App, ui: &mut egui::Ui) {
                 }
                 let response = response.on_hover_text(&entry.name);
                 finish_entry_interaction(app, ui, &response, entry, false, custom_order, true);
-            }
+            });
         },
     );
 }
 
 fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     let palette = app.palette;
-    let page = app.page().clone();
     let locale = app.locale;
+    // Mod: Home and Search live in the bar above, as in Spotify.
     ui.add_space(4.0);
-    if nav_row(
-        ui,
-        &palette,
-        Icon::House,
-        &gettext(locale, "Home"),
-        page == Page::Home,
-    )
-    .clicked()
-    {
-        app.actions.push(Action::Open(Page::Home));
-    }
-    if nav_row(
-        ui,
-        &palette,
-        Icon::Search,
-        &gettext(locale, "Search"),
-        page == Page::Search,
-    )
-    .clicked()
-    {
-        app.actions.push(Action::FocusSearch);
-    }
-    ui.add_space(10.0);
-    ui.painter().hline(
-        ui.max_rect().x_range().shrink(4.0),
-        ui.cursor().top(),
-        egui::Stroke::new(1.0, palette.outline),
-    );
-    ui.add_space(10.0);
 
     let filter_id = egui::Id::unique("sidebar-filter");
     let mut filter = ui
         .data(|data| data.get_temp::<Filter>(filter_id))
-        .unwrap_or_default();
+        .unwrap_or(Filter::All);
     let show_search_id = egui::Id::unique("sidebar-show-search");
     let mut show_search = ui
         .data(|data| data.get_temp::<bool>(show_search_id))
@@ -1389,8 +1401,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
             (Filter::Artists, gettext(locale, "Artists")),
             (Filter::Podcasts, gettext(locale, "Podcasts")),
         ] {
+            // Mod: with none chosen everything shows, as in Spotify; a click
+            // on the chosen one goes back to that.
             if theme::soft_button(ui, &palette, None, &label, filter == value).clicked() {
-                filter = value;
+                filter = if filter == value { Filter::All } else { value };
             }
         }
     });
@@ -1433,31 +1447,19 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     ui.add_space(6.0);
 
     // Make sure the selected shelf is loading.
+    let whole = sort != LibrarySort::Library;
     match filter {
         Filter::Playlists => {}
-        Filter::Albums => {
-            if !app.library.albums.loading
-                && app.library.albums.error.is_none()
-                && (!app.library.albums.loaded_once
-                    || (sort != LibrarySort::Library && app.library.albums.can_load_more()))
-            {
-                app.actions.push(Action::LoadMore(Page::Albums));
-            }
-        }
-        Filter::Artists => {
-            if !app.library.artists.loading
-                && app.library.artists.error.is_none()
-                && (!app.library.artists.loaded_once
-                    || (sort != LibrarySort::Library && app.library.artists.can_load_more()))
-            {
-                app.actions.push(Action::LoadMore(Page::Artists));
-            }
+        Filter::Albums => load_albums(app, whole),
+        Filter::Artists => load_artists(app, whole),
+        Filter::All => {
+            load_albums(app, whole);
+            load_artists(app, whole);
         }
         Filter::Podcasts => {
             if !app.library.shows.loading
                 && app.library.shows.error.is_none()
-                && (!app.library.shows.loaded_once
-                    || (sort != LibrarySort::Library && app.library.shows.can_load_more()))
+                && (!app.library.shows.loaded_once || (whole && app.library.shows.can_load_more()))
             {
                 app.actions.push(Action::LoadMore(Page::Podcasts));
             }
@@ -1479,39 +1481,18 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                 Loadable::Failed(message) => error = Some(message.clone()),
             }
         }
-        Filter::Albums => {
-            for saved in &app.library.albums.items {
-                let album = &saved.album;
-                if !needle.is_empty()
-                    && !album.name.to_lowercase().contains(&needle)
-                    && !album
-                        .artists
-                        .iter()
-                        .any(|a| a.name.to_lowercase().contains(&needle))
-                {
-                    continue;
-                }
-                let artists = crate::api::models::join_names(
-                    album.artists.iter().map(|artist| artist.name.as_str()),
-                );
-                entries.push(Entry {
-                    image: pick_image(&album.images, art.row).map(str::to_string),
-                    grid_image: pick_image(&album.images, art.grid).map(str::to_string),
-                    name: album.name.clone(),
-                    subtitle: format!("{} • {artists}", app.album_kind_label(album)),
-                    grid_subtitle: artists,
-                    page: Page::Album(album.id.clone()),
-                    uri: album.uri.clone(),
-                    round: false,
-                    liked: false,
-                    owned: false,
-                    editable: false,
-                    playlist_index: None,
-                    folder: None,
-                    depth: 0,
-                    added_at: saved_time(saved.added_at.as_deref()),
-                });
+        Filter::All => {
+            playlist_rows(app, sort, &needle, &mut entries);
+            album_rows(app, art, &needle, &mut entries);
+            artist_rows(app, art, &needle, &mut entries);
+            match &app.library.playlists {
+                Loadable::Loaded(_) => {}
+                Loadable::Loading | Loadable::NotLoaded => loading = true,
+                Loadable::Failed(message) => error = Some(message.clone()),
             }
+        }
+        Filter::Albums => {
+            album_rows(app, art, &needle, &mut entries);
             loading = app.library.albums.loading && app.library.albums.items.is_empty();
             error = app.library.albums.error.clone();
             if app.library.albums.error.is_none() && app.library.albums.can_load_more() {
@@ -1519,28 +1500,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
             }
         }
         Filter::Artists => {
-            for artist in &app.library.artists.items {
-                if !needle.is_empty() && !artist.name.to_lowercase().contains(&needle) {
-                    continue;
-                }
-                entries.push(Entry {
-                    image: pick_image(&artist.images, art.row).map(str::to_string),
-                    grid_image: pick_image(&artist.images, art.grid).map(str::to_string),
-                    name: artist.name.clone(),
-                    subtitle: gettext(locale, "Artist").into_owned(),
-                    grid_subtitle: String::new(),
-                    page: Page::Artist(artist.id.clone()),
-                    uri: artist.uri.clone(),
-                    round: true,
-                    liked: false,
-                    owned: false,
-                    editable: false,
-                    playlist_index: None,
-                    folder: None,
-                    depth: 0,
-                    added_at: None,
-                });
-            }
+            artist_rows(app, art, &needle, &mut entries);
             loading = app.library.artists.loading && app.library.artists.items.is_empty();
             error = app.library.artists.error.clone();
             if app.library.artists.error.is_none() && app.library.artists.can_load_more() {

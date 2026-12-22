@@ -140,6 +140,11 @@ mod windows {
             let _ = std::fs::rename(&old, &exe);
             return Err(error).context("putting the new version in place");
         }
+        // The PC's scheduled script reads here which version is installed:
+        // without it, it would download this same one again.
+        if let Err(error) = std::fs::write(dir.join("mod-version.txt"), tag) {
+            log::warn!("mod update: unable to note the version: {error}");
+        }
         Ok(Some(tag.to_string()))
     }
 }

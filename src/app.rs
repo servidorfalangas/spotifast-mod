@@ -754,6 +754,10 @@ pub struct App {
     pub show_friends_panel: bool,
     /// Mod: the Now playing panel on the right.
     pub show_now_playing_panel: bool,
+    /// Mod: when the music stops by itself.
+    pub sleep: Option<crate::model::Sleep>,
+    /// Mod: the listening statistics.
+    pub stats: crate::mod_stats::Stats,
     /// Mod: the background update's toast has been shown.
     pub mod_update_toasted: bool,
     /// Mod: the credits the Credits dialog shows, by track URI.
@@ -1246,6 +1250,7 @@ impl App {
         // settings beside it until migration binds that password in the store.
         settings.proxy_password_legacy |= dirs.proxy_secret_file().try_exists().unwrap_or(true);
         let plays = crate::history::History::load(&dirs.history_file());
+        let stats = crate::mod_stats::Stats::load(&dirs.mod_stats_file(), plays.plays());
         let tap = crate::vis::AudioTap::new();
         let eq = crate::eq::shared();
         if let Ok(mut shared) = eq.lock() {
@@ -1279,6 +1284,7 @@ impl App {
             applied_proxy
         };
         let session = SessionState::load(&dirs.session_file());
+        let now_playing_open = settings.now_playing_open && !session.queue_open.unwrap_or(false);
         backend
             .soloist_output_volume
             .set(session.soloist_output_volume.unwrap_or(100));
@@ -1524,7 +1530,9 @@ impl App {
             show_queue_panel: session.queue_open.unwrap_or(false),
             show_lyrics_panel: false,
             show_friends_panel: false,
-            show_now_playing_panel: false,
+            show_now_playing_panel: now_playing_open,
+            sleep: None,
+            stats,
             mod_update_toasted: false,
             credits: HashMap::new(),
             artist_about: HashMap::new(),
@@ -3877,6 +3885,20 @@ impl App {
     fn on_network_restored(&mut self) {
         // Covers that could not be read while offline can be read now.
         self.accent_failed.clear();
+        // Mod: what the Now playing panel could not read is read again.
+        self.credits
+            .retain(|_, credits| !matches!(credits, Loadable::Failed(_)));
+        self.artist_about
+            .retain(|_, about| !matches!(about, Loadable::Failed(_)));
+        if self.show_now_playing_panel
+            && let Some(id) = self
+                .now_playing()
+                .and_then(|now| now.artists.first().and_then(|artist| artist.id.clone()))
+            && let Some(page) = self.artist_pages.get_mut(&id)
+            && matches!(page.artist, Loadable::Failed(_))
+        {
+            page.artist = Loadable::NotLoaded;
+        }
         if !self.is_connected() {
             return;
         }
@@ -4731,7 +4753,9 @@ impl App {
         {
             self.refresh_queue(true);
         }
-        if self.show_lyrics_panel || self.lyrics_fullscreen.is_some() {
+        if self.show_lyrics_panel || self.show_now_playing_panel || self.lyrics_fullscreen.is_some()
+        {
+            // Mod: the Now playing panel shows the lines being sung.
             // Fullscreen shows lyrics without the panel flag when the
             // queue column is open; a track change must refresh them.
             self.request_lyrics();
@@ -4849,7 +4873,33 @@ impl App {
         }
     }
 
+    /// Mod: stops the music when the sleep timer says so.
+    fn sleep_when_due(&mut self, ctx: &egui::Context) {
+        let due = match &self.sleep {
+            None => return,
+            Some(crate::model::Sleep::At(at)) => {
+                let left = at.saturating_duration_since(Instant::now());
+                // Once a minute is enough for the time shown; the last
+                // stretch wakes the app on time even with nothing drawn.
+                ctx.request_repaint_after(left.min(Duration::from_secs(30)));
+                left.is_zero()
+            }
+            Some(crate::model::Sleep::AfterSong(uri)) => {
+                self.now_playing().is_none_or(|now| now.uri != *uri)
+            }
+        };
+        if !due {
+            return;
+        }
+        self.sleep = None;
+        if self.believed_playing() {
+            self.actions.push(Action::TogglePlay);
+            self.toast("Música parada por el temporizador");
+        }
+    }
+
     fn tick(&mut self, ctx: &egui::Context) {
+        self.sleep_when_due(ctx);
         self.poll_custom_themes(ctx);
         self.retry_soloist_when_due(ctx);
         self.apply_soloist_prefs_when_due(ctx);
@@ -5010,6 +5060,14 @@ impl App {
                 self.refresh_devices();
             }
             let playlist_open = self.settings.winamp_window && self.settings.playlist_open;
+            // Mod: the Now playing panel only shows the next song, which is
+            // read again whenever the song changes.
+            let queue_wait =
+                if self.show_queue_panel || matches!(self.page(), Page::Queue) || playlist_open {
+                    Duration::from_secs(20)
+                } else {
+                    Duration::from_secs(90)
+                };
             if (self.show_queue_panel
                 || self.show_now_playing_panel
                 || matches!(self.page(), Page::Queue)
@@ -5017,7 +5075,7 @@ impl App {
                 && !self.queue.is_loading()
                 && self
                     .queue_fetched_at
-                    .is_none_or(|at| at.elapsed() > Duration::from_secs(20))
+                    .is_none_or(|at| at.elapsed() > queue_wait)
             {
                 self.refresh_queue(false);
             }
@@ -14371,6 +14429,10 @@ impl App {
                         crate::settings::LibraryShelf::Artists => self.library.artists.error = None,
                         crate::settings::LibraryShelf::Podcasts => self.library.shows.error = None,
                         crate::settings::LibraryShelf::Playlists => {}
+                        crate::settings::LibraryShelf::All => {
+                            self.library.albums.error = None;
+                            self.library.artists.error = None;
+                        }
                     }
                     self.mark_settings_dirty();
                 }
@@ -14395,16 +14457,38 @@ impl App {
             }
             Action::ToggleNowPlayingPanel => {
                 self.show_now_playing_panel = !self.show_now_playing_panel;
+                self.settings.now_playing_open = self.show_now_playing_panel;
+                self.mark_settings_dirty();
                 if self.show_now_playing_panel {
+                    self.request_lyrics();
                     self.show_queue_panel = false;
                     self.show_lyrics_panel = false;
                     self.show_friends_panel = false;
                 }
             }
+            Action::SetSleep(sleep) => {
+                self.toast(match &sleep {
+                    Some(crate::model::Sleep::At(at)) => format!(
+                        "La música se parará en {} min",
+                        at.saturating_duration_since(Instant::now())
+                            .as_secs()
+                            .div_ceil(60)
+                    ),
+                    Some(crate::model::Sleep::AfterSong(_)) => {
+                        "La música se parará al acabar esta canción".to_string()
+                    }
+                    None => "Temporizador quitado".to_string(),
+                });
+                self.sleep = sleep;
+                self.dialog = None;
+            }
             Action::LoadNowPlayingArtist(id) => {
                 if self.network_reachable {
                     let page = self.artist_pages.entry(id.clone()).or_default();
-                    if page.artist.needs_load() {
+                    // The panel asks on every frame, so a failed read is not
+                    // asked again here: it would ask Spotify without a pause.
+                    // The artist's own page and a restored network do retry.
+                    if matches!(page.artist, Loadable::NotLoaded) {
                         page.artist = Loadable::Loading;
                         self.backend.api(ApiRequest::Artist { id: id.clone() });
                     }
@@ -15772,8 +15856,11 @@ impl App {
             return;
         }
         listening.recorded = true;
-        self.plays
-            .record(crate::history::played_track(&now), jiff::Timestamp::now());
+        let track = crate::history::played_track(&now);
+        let at = jiff::Timestamp::now();
+        self.stats
+            .record(crate::mod_stats::Play::of(&track, at.as_second()));
+        self.plays.record(track, at);
         self.plays.save(&self.files, &self.dirs.history_file());
         self.rebuild_recents();
     }
@@ -17537,7 +17624,7 @@ mod tests {
                     .rect
                     .center()
             } else {
-                egui::pos2(1120.0, 100.0)
+                egui::pos2(1120.0, 420.0)
             };
             let press = |button, pressed| egui::Event::PointerButton {
                 pos: anchor,
@@ -26042,6 +26129,47 @@ mod tests {
             app.ensure_loaded(page.clone());
         }
         assert_eq!(app.backend.take_playlist_cache_loads().len(), 1);
+    }
+
+    /// Mod: the Now playing panel asks for the artist on every frame. A read
+    /// that failed was sent again each time, without a pause.
+    #[test]
+    fn the_now_playing_panel_does_not_repeat_a_failed_artist_read() {
+        let ctx = egui::Context::default();
+        let mut app = test_app("now-playing-artist-once");
+        app.backend.set_offline(true);
+        app.network_reachable = true;
+        app.apply(Action::LoadNowPlayingArtist("artist".into()), &ctx);
+        assert!(app.artist_pages["artist"].artist.is_loading());
+        app.artist_pages.get_mut("artist").unwrap().artist = Loadable::Failed("429".into());
+        for _ in 0..100 {
+            app.apply(Action::LoadNowPlayingArtist("artist".into()), &ctx);
+        }
+        assert!(
+            matches!(app.artist_pages["artist"].artist, Loadable::Failed(_)),
+            "a failed read waits instead of being asked again each frame"
+        );
+        app.backend.shutdown();
+    }
+
+    /// Mod: credits and "About the artist" that failed are asked again once
+    /// the network is back; the ones that arrived stay.
+    #[test]
+    fn a_restored_network_forgets_failed_credits() {
+        let mut app = test_app("credits-after-network");
+        app.credits
+            .insert("spotify:track:bad".into(), Loadable::Failed("x".into()));
+        app.credits.insert(
+            "spotify:track:good".into(),
+            Loadable::Loaded(Default::default()),
+        );
+        app.artist_about
+            .insert("artist".into(), Loadable::Failed("x".into()));
+        app.on_network_restored();
+        assert!(!app.credits.contains_key("spotify:track:bad"));
+        assert!(app.credits.contains_key("spotify:track:good"));
+        assert!(app.artist_about.is_empty());
+        app.backend.shutdown();
     }
 
     #[test]

@@ -1511,6 +1511,34 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     app.remote = None;
                 }
             }
+            "stats" => {
+                // Invented listening, heavier in the evenings.
+                let songs = [
+                    "Rosewood",
+                    "Kerala",
+                    "Break Apart",
+                    "Linked",
+                    "Outlier",
+                    "Cirrus",
+                ];
+                let artists = ["Bonobo", "Bonobo", "Rhye", "Bonobo", "Moderat", "Kiasmos"];
+                let now = jiff::Timestamp::now().as_second();
+                app.stats = Default::default();
+                for index in 0..240_i64 {
+                    let song = ((index * index) % 11 % 6) as usize;
+                    app.stats.record(crate::mod_stats::Play {
+                        at: now - index * 9_000 - (index % 5) * 1_700,
+                        uri: format!("spotify:track:demo{song}"),
+                        song: songs[song].into(),
+                        artist: artists[song].into(),
+                        artist_id: None,
+                        album: String::new(),
+                        image: None,
+                        ms: 214_000,
+                    });
+                }
+                app.dialog = Some(Dialog::Stats);
+            }
             "devices" => app.show_devices = true,
             // Home while Spotify has yet to answer for its shelves.
             "home-loading" => {
@@ -2201,7 +2229,8 @@ mod tests {
                         button.x0
                     );
                 }
-                if width >= 250.0 {
+                // Mod: folding the Library adds a button, so long names need more room.
+                if width >= 420.0 {
                     assert!(
                         label.is_some(),
                         "{locale:?} at {width}: the heading has room"
@@ -2662,6 +2691,7 @@ mod tests {
     fn by_you_sidebar_filter_can_be_toggled_and_survives_shelf_switches() {
         use egui::accesskit::{Action as AccessibleAction, Role};
         let (ctx, mut app) = accessible_app("by-you");
+        crate::ui::sidebar::choose_playlists(&ctx);
         app.settings.art_expanded = false;
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
@@ -2725,23 +2755,11 @@ mod tests {
             app.locale = locale;
             accessible_frame(&ctx, &mut app, vec![]);
             let tree = accessible_frame(&ctx, &mut app, vec![]);
-            let home = accessible_node(&tree, &gettext(locale, "Home"), Role::Button);
-            let search = accessible_node(&tree, &gettext(locale, "Search"), Role::Button);
+            // Mod: Home and Search live in the bar above the Library.
             accessible_node(&tree, &gettext(locale, "Create a playlist"), Role::Button);
             accessible_node(&tree, &gettext(locale, "Albums"), Role::Button);
             accessible_node(&tree, &gettext(locale, "Artists"), Role::Button);
             let liked = accessible_node(&tree, &gettext(locale, "Liked Songs"), Role::Button);
-            accessible_frame(
-                &ctx,
-                &mut app,
-                vec![accessible_action(home, AccessibleAction::Focus, None)],
-            );
-            let tree = accessible_frame(
-                &ctx,
-                &mut app,
-                vec![keyboard(egui::Key::Tab, egui::Modifiers::NONE)],
-            );
-            assert_eq!(tree.focus, search, "Tab order must survive translation");
             accessible_frame(
                 &ctx,
                 &mut app,
@@ -3274,6 +3292,7 @@ mod tests {
         use crate::settings::{LibraryShelf, LibrarySort};
         use egui::accesskit::{Action as AccessibleAction, Role};
         let (ctx, mut app) = accessible_app("library-sort");
+        crate::ui::sidebar::choose_playlists(&ctx);
         app.settings.sidebar_order =
             vec!["spotify:playlist:pl4".into(), "spotify:playlist:pl1".into()];
         let saved = app.settings.sidebar_order.clone();
@@ -3525,6 +3544,7 @@ mod tests {
         use crate::player::RootlistEntry::{FolderEnd, FolderStart};
         use egui::accesskit::Role;
         let (ctx, mut app) = accessible_app("library-folder-labels");
+        crate::ui::sidebar::choose_playlists(&ctx);
         app.locale = Locale::German;
         app.settings.sidebar_grid = true;
         app.rootlist = vec![
@@ -10966,6 +10986,7 @@ mod tests {
     fn double_clicking_a_sidebar_folder_plays_nothing() {
         use crate::player::RootlistEntry;
         let (ctx, mut app) = accessible_app("sidebar-double-click-folder");
+        crate::ui::sidebar::choose_playlists(&ctx);
         app.rootlist = vec![
             RootlistEntry::FolderStart {
                 id: "f1".into(),
@@ -12192,6 +12213,7 @@ mod tests {
             },
         );
         app.attach(&ctx);
+        crate::ui::sidebar::choose_playlists(&ctx);
         populate(&mut app);
         assert!(app.settings.pinned_contexts.is_empty());
         assert!(app.settings.sidebar_order.is_empty());
@@ -12251,6 +12273,7 @@ mod tests {
         use egui::accesskit::Role;
         for compact in [false, true] {
             let (ctx, mut app) = accessible_app(&format!("liked-drag-{compact}"));
+            crate::ui::sidebar::choose_playlists(&ctx);
             app.settings.sidebar_compact = compact;
             app.rootlist.clear();
             app.settings.pinned_contexts = vec!["spotify:playlist:pl2".into()];
@@ -12889,6 +12912,7 @@ mod tests {
         use egui::accesskit::Role;
         for compact in [false, true] {
             let (ctx, mut app) = accessible_app(&format!("sidebar-drag-scroll-{compact}"));
+            crate::ui::sidebar::choose_playlists(&ctx);
             app.settings.sidebar_compact = compact;
             app.rootlist.clear();
             app.settings.pinned_contexts.clear();
@@ -13764,12 +13788,13 @@ mod tests {
                     let library = rect("sidebar");
                     let player = rect("player-bar");
                     assert_eq!(side.top(), library.top(), "{panel} at {width} in {theme}");
-                    assert_eq!(side.top(), 0.0, "{panel} must start at the window top");
                     assert_eq!(side.bottom(), player.top());
+                    // Mod: the bar with the search spans the window, as in Spotify,
+                    // so the panels start right under it.
                     let search = ctx
                         .read_response(egui::Id::unique("global-search"))
                         .unwrap();
-                    assert!(side.top() < search.rect.top());
+                    assert!(side.top() >= search.rect.bottom());
                 }
             }
             app.backend.shutdown();

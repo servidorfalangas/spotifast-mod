@@ -2665,8 +2665,11 @@ pub(crate) fn scroll_during_drag(ui: &Ui) {
     let Some(pos) = ui.ctx().pointer_hover_pos() else {
         return;
     };
+    // Mod: the lists end inside rounded cards with a gap around them. Carrying
+    // a song to the very bottom lands in that gap, and has to scroll as well.
+    let reach = viewport.expand2(vec2(0.0, 12.0 + f32::from(super::SPOTIFY_GAP) + 2.0));
     if !ui.is_enabled()
-        || !ui.rect_contains_pointer(viewport)
+        || !ui.ctx().rect_contains_pointer(ui.layer_id(), reach)
         || !ui.input(|input| input.focused && input.pointer.primary_down())
     {
         return;
@@ -2682,6 +2685,7 @@ pub(crate) fn scroll_during_drag(ui: &Ui) {
     } else {
         return;
     };
+    let strength = strength.clamp(-1.0, 1.0);
     // Logical pixels per second, independent of display scale and frame rate.
     // No animation tail: moving away from the edge or dropping stops at once.
     let delta = strength * 900.0 * ui.input(|input| input.stable_dt.min(0.05));

@@ -24,6 +24,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // Mod: "About the artist" is wide, as in Spotify.
     let inner_width = if matches!(dialog, Dialog::ArtistAbout { .. }) {
         640.0_f32.min(ctx.content_rect().width() - 96.0).max(420.0)
+    } else if matches!(dialog, Dialog::Shortcuts) {
+        // The longest descriptions ran out of the window.
+        580.0_f32.min(ctx.content_rect().width() - 96.0).max(420.0)
     } else {
         420.0
     };
@@ -161,6 +164,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::Credits { uri, title } => credits(app, ui, &uri, &title),
                 Dialog::ArtistAbout { id } => artist_about(app, ui, &id),
+                Dialog::Stats => super::mod_stats::dialog(app, ui),
+                Dialog::SleepTimer => super::mod_stats::sleep_dialog(app, ui),
                 Dialog::Shortcuts => {
                     theme::text(ui, gettext(locale, "Keyboard shortcuts"), theme::bold(20.0), palette.text);
                     ui.add_space(12.0);
@@ -804,6 +809,9 @@ mod shortcuts_tests {
     }
 }
 
+/// Mod: shown while there is no network and nothing was read before.
+const OFFLINE: &str = "Sin conexión. Se cargará cuando vuelva internet.";
+
 /// Mod: a song's credits, as Spotify's "Show credits" lists them.
 fn credits(app: &mut App, ui: &mut egui::Ui, uri: &str, title: &str) {
     let palette = app.palette;
@@ -898,7 +906,14 @@ fn credits(app: &mut App, ui: &mut egui::Ui, uri: &str, title: &str) {
         Some(crate::model::Loadable::Failed(message)) => {
             theme::text(ui, message, theme::regular(14.0), palette.secondary);
         }
-        _ => {
+        // Nothing was asked while offline: say so rather than wait for ever.
+        None if !app.network_reachable => {
+            theme::text(ui, OFFLINE, theme::regular(14.0), palette.secondary);
+        }
+        state => {
+            if state.is_none() {
+                app.actions.push(Action::LoadCredits(uri.to_string()));
+            }
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().color(palette.secondary));
                 theme::text(
@@ -952,7 +967,14 @@ fn artist_about(app: &mut App, ui: &mut egui::Ui, id: &str) {
             theme::text(ui, message, theme::regular(14.0), palette.secondary);
             return;
         }
-        _ => {
+        None if !app.network_reachable => {
+            theme::text(ui, OFFLINE, theme::regular(14.0), palette.secondary);
+            return;
+        }
+        state => {
+            if state.is_none() {
+                app.actions.push(Action::LoadArtistAbout(id.to_string()));
+            }
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().color(palette.secondary));
                 theme::text(ui, "Cargando…", theme::regular(14.0), palette.secondary);

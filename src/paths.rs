@@ -157,6 +157,11 @@ impl AppDirs {
 
     /// What was played here, which Spotify never hears about and so
     /// cannot tell us later. See [`crate::history`].
+    /// Mod: the listening statistics' own file.
+    pub fn mod_stats_file(&self) -> PathBuf {
+        self.state.join("mod-stats.jsonl")
+    }
+
     pub fn history_file(&self) -> PathBuf {
         self.state.join("history.json")
     }

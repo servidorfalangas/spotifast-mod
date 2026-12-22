@@ -126,8 +126,38 @@ fn contents(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     }
     ui.add_space(14.0);
 
-    // The title, then the artists, each opening its page.
-    wrapped(ui, &now.title, theme::bold(22.0), palette.text, 2);
+    // The title with its heart, then the artists, each opening its page.
+    if now.is_episode {
+        wrapped(ui, &now.title, theme::bold(22.0), palette.text, 2);
+    } else {
+        ui.horizontal_top(|ui| {
+            let heart = 34.0;
+            let room = ui.available_width() - heart - ui.spacing().item_spacing.x;
+            ui.allocate_ui(vec2(room, 0.0), |ui| {
+                ui.set_width(room);
+                wrapped(ui, &now.title, theme::bold(22.0), palette.text, 2);
+            });
+            let saved = app.is_saved(&now.uri).unwrap_or(false);
+            let (icon, color, hover, tooltip) = if saved {
+                (
+                    Icon::HeartFilled,
+                    palette.accent,
+                    palette.accent_hover,
+                    "Quitar de Canciones que te gustan",
+                )
+            } else {
+                (
+                    Icon::Heart,
+                    palette.secondary,
+                    palette.text,
+                    "Añadir a Canciones que te gustan",
+                )
+            };
+            if theme::icon_button(ui, icon, 20.0, color, hover, tooltip).clicked() {
+                app.actions.push(Action::ToggleSaved(now.uri.clone()));
+            }
+        });
+    }
     ui.add_space(2.0);
     if now.artists.is_empty() {
         wrapped(
@@ -157,7 +187,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     }
     ui.add_space(22.0);
 
-    // As in Spotify: the artist, the credits, then what plays next.
+    // As in Spotify: the words, the artist, the credits, then what plays next.
+    if !now.is_episode && lyrics_card(app, ui, now, &palette) {
+        ui.add_space(16.0);
+    }
     if let Some(id) = now.artists.first().and_then(|artist| artist.id.clone()) {
         artist_card(app, ui, &id, &palette);
         ui.add_space(16.0);
@@ -168,6 +201,92 @@ fn contents(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
     }
     next_card(app, ui, now, &palette);
     ui.add_space(12.0);
+}
+
+/// How many lines the card shows: the one being sung sits second.
+const LYRICS_LINES: usize = 5;
+
+/// The lines being sung, on the cover's own colour. Draws nothing, and
+/// answers `false`, for a song without words.
+fn lyrics_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, palette: &Palette) -> bool {
+    if app.lyrics_uri.as_deref() != Some(now.uri.as_str())
+        || matches!(app.lyrics, Loadable::NotLoaded)
+    {
+        app.request_lyrics();
+    }
+    let lines: Vec<(String, bool)> = {
+        let Loadable::Loaded(Some(lyrics)) = &app.lyrics else {
+            return false;
+        };
+        if lyrics.instrumental || lyrics.lines.is_empty() {
+            return false;
+        }
+        let active = lyrics.active_line(now.position_ms);
+        let first = active
+            .unwrap_or(0)
+            .saturating_sub(1)
+            .min(lyrics.lines.len().saturating_sub(LYRICS_LINES));
+        if now.playing
+            && let Some(next) = lyrics
+                .lines
+                .iter()
+                .filter_map(|line| line.at_ms)
+                .find(|at| *at > now.position_ms)
+        {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(u64::from(
+                    next - now.position_ms,
+                )));
+        }
+        lyrics
+            .lines
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take(LYRICS_LINES)
+            .map(|(index, line)| (line.text.clone(), Some(index) == active || !lyrics.synced))
+            .collect()
+    };
+    let tint = app
+        .tint_for(now.art_small.as_deref().or(now.art_url.as_deref()))
+        .unwrap_or(palette.accent);
+    let fill = card_colour(tint);
+    let response = Frame::new()
+        .fill(fill)
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            theme::text(ui, "Letra", theme::bold(14.0), egui::Color32::WHITE);
+            ui.add_space(8.0);
+            for (line, sung) in &lines {
+                let text = if line.trim().is_empty() { "♪" } else { line };
+                let color = if *sung {
+                    egui::Color32::WHITE
+                } else {
+                    egui::Color32::from_white_alpha(120)
+                };
+                wrapped(ui, text, theme::bold(19.0), color, 2);
+                ui.add_space(3.0);
+            }
+        })
+        .response
+        .interact(Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Ver la letra entera");
+    if response.clicked() {
+        app.actions.push(Action::ToggleLyricsPanel);
+    }
+    true
+}
+
+/// The cover's colour, dark enough for white words to read over it.
+fn card_colour(tint: egui::Color32) -> egui::Color32 {
+    let light =
+        0.299 * f32::from(tint.r()) + 0.587 * f32::from(tint.g()) + 0.114 * f32::from(tint.b());
+    let scale = (96.0 / light.max(1.0)).min(1.0);
+    let dim = |channel: u8| (f32::from(channel) * scale) as u8;
+    egui::Color32::from_rgb(dim(tint.r()), dim(tint.g()), dim(tint.b()))
 }
 
 fn artist_card(app: &mut App, ui: &mut egui::Ui, id: &str, palette: &Palette) {
@@ -417,6 +536,16 @@ fn credits_card(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, palette: &Pa
             }
             Some(Loadable::Failed(message)) => {
                 theme::text(ui, message, theme::regular(13.0), palette.secondary);
+            }
+            // Without a network nothing is on the way: no wheel to turn, which
+            // would redraw the window without a pause.
+            _ if !app.network_reachable => {
+                theme::text(
+                    ui,
+                    "Sin conexión. Se cargarán cuando vuelva.",
+                    theme::regular(13.0),
+                    palette.secondary,
+                );
             }
             _ => {
                 ui.add(egui::Spinner::new().color(palette.secondary));

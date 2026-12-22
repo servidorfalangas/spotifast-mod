@@ -593,6 +593,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         if super::widgets::menu_item(
                             ui,
                             &palette,
+                            Some(Icon::Clock),
+                            "Tus estadísticas",
+                        ) {
+                            app.actions
+                                .push(Action::ShowDialog(crate::model::Dialog::Stats));
+                        }
+                        if super::widgets::menu_item(
+                            ui,
+                            &palette,
                             Some(Icon::Info),
                             &gettext(locale, "Keyboard shortcuts"),
                         ) {

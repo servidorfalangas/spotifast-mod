@@ -1091,6 +1091,14 @@ pub struct DragEntry {
     pub image: Option<String>,
 }
 
+/// Mod: when the sleep timer stops the music.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sleep {
+    At(std::time::Instant),
+    /// When this song is over.
+    AfterSong(String),
+}
+
 #[derive(Clone, Debug)]
 pub enum Dialog {
     /// A page's header cover, enlarged. Clicking anywhere or Esc closes it.
@@ -1137,6 +1145,10 @@ pub enum Dialog {
     ArtistAbout {
         id: String,
     },
+    /// Mod: what was listened to here, counted.
+    Stats,
+    /// Mod: when the music should stop by itself.
+    SleepTimer,
     /// The signed-in account is not Premium, so nothing will play.
     PremiumNeeded,
     /// Introduce personal Spotify apps to eligible listeners once.
@@ -1444,6 +1456,8 @@ pub enum Action {
     SetLibraryRail(bool),
     /// Mod: open or close the Now playing panel on the right.
     ToggleNowPlayingPanel,
+    /// Mod: stop the music later, or not at all.
+    SetSleep(Option<Sleep>),
     /// Mod: read the playing song's artist for the Now playing panel.
     LoadNowPlayingArtist(String),
     ToggleLibraryFolder(String),

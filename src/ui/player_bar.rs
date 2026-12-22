@@ -1162,6 +1162,29 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     {
         app.actions.push(Action::ToggleNowPlayingPanel);
     }
+    // Mod: the sleep timer, green while it runs.
+    let left = ui.min_rect().left() - ui.spacing().item_spacing.x - (18.0 + theme::ICON_BUTTON_PAD);
+    if left - transport_right >= TRANSPORT_GAP {
+        let tooltip = match &app.sleep {
+            Some(crate::model::Sleep::At(at)) => format!(
+                "Se para en {} min",
+                at.saturating_duration_since(std::time::Instant::now())
+                    .as_secs()
+                    .div_ceil(60)
+            ),
+            Some(crate::model::Sleep::AfterSong(_)) => "Se para al acabar la canción".to_string(),
+            None => "Temporizador de apagado".to_string(),
+        };
+        let color = if app.sleep.is_some() {
+            palette.accent
+        } else {
+            palette.secondary
+        };
+        if theme::icon_button(ui, Icon::Moon, 18.0, color, palette.text, &tooltip).clicked() {
+            app.actions
+                .push(Action::ShowDialog(crate::model::Dialog::SleepTimer));
+        }
+    }
     stream_badge(app, ui, now, transport_right);
 }
 

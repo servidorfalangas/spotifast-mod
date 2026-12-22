@@ -1085,6 +1085,13 @@ fn playlist_entry(
     }
 }
 
+/// Mod: the Library opens with everything in it. The tests that are about the
+/// playlist shelf (its order, folders and By You) pick that shelf first.
+#[cfg(test)]
+pub(crate) fn choose_playlists(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique("sidebar-filter"), Filter::Playlists));
+}
+
 /// Draw Library navigation, shelf controls, search, and the visible rows.
 /// Playlist ownership and text filters are applied before ordering and pin placement.
 /// Mod: the Library folded into a narrow rail of covers, as Spotify's

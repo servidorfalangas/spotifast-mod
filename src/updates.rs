@@ -701,7 +701,7 @@ mod tests {
         assert_eq!(
             flatpak.download(),
             Some(
-                "https://github.com/crmne/spotifast/releases/download/v0.18.0/spotifast-v0.18.0-x86_64.flatpak"
+                "https://github.com/servidorfalangas/spotifast-mod/releases/download/v0.18.0/spotifast-v0.18.0-x86_64.flatpak"
             )
         );
         assert_eq!(

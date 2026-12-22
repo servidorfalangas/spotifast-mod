@@ -31,7 +31,10 @@ pub fn prepare(config: &Path, settings: &mut crate::settings::Settings, fresh: b
 /// behind them show through the text. Any other file is the user's own.
 fn is_first_version(file: &Path) -> bool {
     let read = |text: &str| serde_json::from_str::<serde_json::Value>(text).ok();
-    let Some(held) = std::fs::read_to_string(file).ok().and_then(|text| read(&text)) else {
+    let Some(held) = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|text| read(&text))
+    else {
         return false;
     };
     let Some(mut first) = read(SPOTIFY_THEME) else {
@@ -45,7 +48,8 @@ fn is_first_version(file: &Path) -> bool {
 mod tests {
     #[test]
     fn only_the_untouched_first_theme_is_replaced() {
-        let folder = std::env::temp_dir().join(format!("spotifast-mod-theme-{}", std::process::id()));
+        let folder =
+            std::env::temp_dir().join(format!("spotifast-mod-theme-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join("Spotify.json");
         let first = super::SPOTIFY_THEME.replace("#282828", super::FIRST_OVERLAY);

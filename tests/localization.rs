@@ -39,16 +39,28 @@ fn catalogs_cover_the_template_and_preserve_named_placeholders() {
             .file_stem()
             .is_some_and(|stem| COMPLETE.contains(&&*stem.to_string_lossy()));
         let translated_catalog = polib::po_file::parse(&path).unwrap();
-        assert_eq!(
-            template.count(),
-            translated_catalog.count(),
+        // Mod: what the mod adds is written in Spanish and in English only, so
+        // the other catalogs stay as upstream leaves them and show the English.
+        let has_the_mod = path.file_stem().is_some_and(|stem| stem == "es");
+        assert!(
+            !has_the_mod || template.count() == translated_catalog.count(),
             "{}",
             path.display()
         );
         for source in template.messages() {
-            let translated = translated_catalog
-                .find_message(source.msgctxt(), source.msgid(), source.msgid_plural().ok())
-                .unwrap_or_else(|| panic!("missing template entry for {}", source.msgid()));
+            let translated = translated_catalog.find_message(
+                source.msgctxt(),
+                source.msgid(),
+                source.msgid_plural().ok(),
+            );
+            let Some(translated) = translated else {
+                assert!(
+                    !has_the_mod,
+                    "missing template entry for {}",
+                    source.msgid()
+                );
+                continue;
+            };
             assert!(
                 !translated.is_fuzzy(),
                 "{}: {}",

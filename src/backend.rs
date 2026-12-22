@@ -212,6 +212,10 @@ pub enum ApiRequest {
     TopArtists {
         generation: u64,
     },
+    /// Mod: the statistics window's ranking of artists over one period.
+    StatsArtists {
+        period: TopPeriod,
+    },
     Recommendations {
         seed_tracks: Vec<String>,
         seed_artists: Vec<String>,
@@ -444,6 +448,7 @@ impl ApiRequest {
                 | Self::RecentlyPlayed { .. }
                 | Self::TopTracks { .. }
                 | Self::TopArtists { .. }
+                | Self::StatsArtists { .. }
                 | Self::Recommendations { .. }
                 | Self::MadeForYou { .. }
                 | Self::NewReleases { .. }
@@ -483,6 +488,11 @@ pub enum ApiResponse {
     },
     TopArtists {
         generation: u64,
+        result: ApiResult<Vec<Artist>>,
+    },
+    /// Mod: see [`ApiRequest::StatsArtists`].
+    StatsArtists {
+        period: TopPeriod,
         result: ApiResult<Vec<Artist>>,
     },
     Recommendations {
@@ -5413,6 +5423,7 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         ApiRequest::RecentlyPlayed { .. }
         | ApiRequest::TopTracks { .. }
         | ApiRequest::TopArtists { .. }
+        | ApiRequest::StatsArtists { .. }
         | ApiRequest::SavedTracks { .. }
         | ApiRequest::SavedAlbums { .. }
         | ApiRequest::FollowedArtists { .. }
@@ -5990,6 +6001,10 @@ async fn handle(
             offset,
             full,
             generation,
+        },
+        ApiRequest::StatsArtists { period } => ApiResponse::StatsArtists {
+            period,
+            result: routed!(top_artists(period.as_spotify(), 20)).map(|page| page.items),
         },
         ApiRequest::TopArtists { generation } => ApiResponse::TopArtists {
             generation,

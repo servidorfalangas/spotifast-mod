@@ -1,5 +1,6 @@
 ﻿# Actualiza Spotifast (version mod) desde github.com/servidorfalangas/spotifast-mod
-# Lo lanza una tarea programada al iniciar sesion y cada 6 horas, sin ventana.
+# Lo lanza "Buscar actualizacion ahora.bat". No hace falta usarlo: Spotifast
+# busca version nueva cada vez que se abre.
 # Si Spotifast esta abierto, el cambio se aplica la proxima vez que lo abras.
 
 $ErrorActionPreference = 'Stop'

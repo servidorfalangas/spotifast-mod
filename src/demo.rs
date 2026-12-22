@@ -1537,6 +1537,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                         ms: 214_000,
                     });
                 }
+                let mut ranked = app.home.top_artists.get().cloned().unwrap_or_default();
+                for held in &mut app.stats_artists {
+                    *held = Loadable::Loaded(ranked.clone());
+                    ranked.rotate_left(3);
+                }
                 app.dialog = Some(Dialog::Stats);
             }
             "devices" => app.show_devices = true,

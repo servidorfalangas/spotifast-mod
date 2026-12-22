@@ -3877,6 +3877,20 @@ impl App {
     fn on_network_restored(&mut self) {
         // Covers that could not be read while offline can be read now.
         self.accent_failed.clear();
+        // Mod: what the Now playing panel could not read is read again.
+        self.credits
+            .retain(|_, credits| !matches!(credits, Loadable::Failed(_)));
+        self.artist_about
+            .retain(|_, about| !matches!(about, Loadable::Failed(_)));
+        if self.show_now_playing_panel
+            && let Some(id) = self
+                .now_playing()
+                .and_then(|now| now.artists.first().and_then(|artist| artist.id.clone()))
+            && let Some(page) = self.artist_pages.get_mut(&id)
+            && matches!(page.artist, Loadable::Failed(_))
+        {
+            page.artist = Loadable::NotLoaded;
+        }
         if !self.is_connected() {
             return;
         }
@@ -14404,7 +14418,10 @@ impl App {
             Action::LoadNowPlayingArtist(id) => {
                 if self.network_reachable {
                     let page = self.artist_pages.entry(id.clone()).or_default();
-                    if page.artist.needs_load() {
+                    // The panel asks on every frame, so a failed read is not
+                    // asked again here: it would ask Spotify without a pause.
+                    // The artist's own page and a restored network do retry.
+                    if matches!(page.artist, Loadable::NotLoaded) {
                         page.artist = Loadable::Loading;
                         self.backend.api(ApiRequest::Artist { id: id.clone() });
                     }
@@ -26042,6 +26059,47 @@ mod tests {
             app.ensure_loaded(page.clone());
         }
         assert_eq!(app.backend.take_playlist_cache_loads().len(), 1);
+    }
+
+    /// Mod: the Now playing panel asks for the artist on every frame. A read
+    /// that failed was sent again each time, without a pause.
+    #[test]
+    fn the_now_playing_panel_does_not_repeat_a_failed_artist_read() {
+        let ctx = egui::Context::default();
+        let mut app = test_app("now-playing-artist-once");
+        app.backend.set_offline(true);
+        app.network_reachable = true;
+        app.apply(Action::LoadNowPlayingArtist("artist".into()), &ctx);
+        assert!(app.artist_pages["artist"].artist.is_loading());
+        app.artist_pages.get_mut("artist").unwrap().artist = Loadable::Failed("429".into());
+        for _ in 0..100 {
+            app.apply(Action::LoadNowPlayingArtist("artist".into()), &ctx);
+        }
+        assert!(
+            matches!(app.artist_pages["artist"].artist, Loadable::Failed(_)),
+            "a failed read waits instead of being asked again each frame"
+        );
+        app.backend.shutdown();
+    }
+
+    /// Mod: credits and "About the artist" that failed are asked again once
+    /// the network is back; the ones that arrived stay.
+    #[test]
+    fn a_restored_network_forgets_failed_credits() {
+        let mut app = test_app("credits-after-network");
+        app.credits
+            .insert("spotify:track:bad".into(), Loadable::Failed("x".into()));
+        app.credits.insert(
+            "spotify:track:good".into(),
+            Loadable::Loaded(Default::default()),
+        );
+        app.artist_about
+            .insert("artist".into(), Loadable::Failed("x".into()));
+        app.on_network_restored();
+        assert!(!app.credits.contains_key("spotify:track:bad"));
+        assert!(app.credits.contains_key("spotify:track:good"));
+        assert!(app.artist_about.is_empty());
+        app.backend.shutdown();
     }
 
     #[test]

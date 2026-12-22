@@ -804,6 +804,9 @@ mod shortcuts_tests {
     }
 }
 
+/// Mod: shown while there is no network and nothing was read before.
+const OFFLINE: &str = "Sin conexión. Se cargará cuando vuelva internet.";
+
 /// Mod: a song's credits, as Spotify's "Show credits" lists them.
 fn credits(app: &mut App, ui: &mut egui::Ui, uri: &str, title: &str) {
     let palette = app.palette;
@@ -898,7 +901,14 @@ fn credits(app: &mut App, ui: &mut egui::Ui, uri: &str, title: &str) {
         Some(crate::model::Loadable::Failed(message)) => {
             theme::text(ui, message, theme::regular(14.0), palette.secondary);
         }
-        _ => {
+        // Nothing was asked while offline: say so rather than wait for ever.
+        None if !app.network_reachable => {
+            theme::text(ui, OFFLINE, theme::regular(14.0), palette.secondary);
+        }
+        state => {
+            if state.is_none() {
+                app.actions.push(Action::LoadCredits(uri.to_string()));
+            }
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().color(palette.secondary));
                 theme::text(
@@ -952,7 +962,14 @@ fn artist_about(app: &mut App, ui: &mut egui::Ui, id: &str) {
             theme::text(ui, message, theme::regular(14.0), palette.secondary);
             return;
         }
-        _ => {
+        None if !app.network_reachable => {
+            theme::text(ui, OFFLINE, theme::regular(14.0), palette.secondary);
+            return;
+        }
+        state => {
+            if state.is_none() {
+                app.actions.push(Action::LoadArtistAbout(id.to_string()));
+            }
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().color(palette.secondary));
                 theme::text(ui, "Cargando…", theme::regular(14.0), palette.secondary);

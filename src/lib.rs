@@ -42,6 +42,7 @@ pub mod mod_artist;
 pub mod mod_credits;
 pub mod mod_setup;
 pub mod mod_stats;
+pub mod mod_statsfm;
 /// Mod: updates from the fork's releases.
 pub mod mod_update;
 pub mod model;

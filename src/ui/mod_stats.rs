@@ -93,6 +93,17 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(12.0);
     theme::text(ui, "Tus estadísticas", theme::bold(30.0), palette.text);
     ui.add_space(12.0);
+    if app.stats.fm.is_offered() {
+        theme::text(
+            ui,
+            "¿Tienes stats.fm? Trae de ahí todos tus años",
+            theme::semibold(15.0),
+            palette.text,
+        );
+        ui.add_space(8.0);
+        stats_fm_form(app, ui, true);
+        ui.add_space(20.0);
+    }
     if let Some(span) = widgets::chips(ui, &palette, &Span::ALL, view.span) {
         view.span = span;
     }
@@ -113,25 +124,44 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
     let asked_id = egui::Id::unique("mod-stats-asked");
     let frame = ctx.cumulative_frame_nr();
     let asked = ui.data(|data| data.get_temp::<(Span, u64)>(asked_id));
-    if !asked.is_some_and(|(held, last)| held == view.span && last + 2 >= frame) {
+    // What stats.fm knows is not asked of Spotify, which limits how much it
+    // can be asked.
+    let connected = app.stats.fm.account().is_some();
+    if connected {
+        let proxy = app
+            .settings
+            .proxy_config()
+            .unwrap_or_else(crate::settings::ProxyConfig::Invalid);
+        app.stats.fm.want(view.span, &proxy, &ctx);
+    }
+    let failed = app.stats.fm.error(view.span).map(str::to_string);
+    let theirs = connected && failed.is_none();
+    if !theirs && !asked.is_some_and(|(held, last)| held == view.span && last + 2 >= frame) {
         app.request_stats(view.span.period());
     }
     // Counting thousands of plays on every frame would be wasted work: the
     // answers are kept until the span, the plays or the day change.
     let now = jiff::Timestamp::now().as_second();
     let today = local_day(now);
-    let key = (view.span, app.stats.version(), today);
+    let version = app.stats.version() + app.stats.fm.version();
+    let key = (view.span, version, today);
     let held_id = egui::Id::unique("mod-stats-summary");
     type Held = ((Span, u64, i64), Arc<Summary>, Arc<Always>);
     let held = ui.data(|data| data.get_temp::<Held>(held_id));
     let (summary, always) = match held {
         Some((held, summary, always)) if held == key => (summary, always),
         held => {
-            let always = held
-                .filter(|((_, version, day), ..)| (*version, *day) == (key.1, key.2))
-                .map(|(_, _, always)| always)
-                .unwrap_or_else(|| Arc::new(app.stats.always(now, local_day)));
-            let mut summary = app.stats.summary(view.span, now, local_day, local_hour);
+            let (mut summary, always) = match app.stats.fm.summary(view.span, today) {
+                Some((summary, always)) => (summary, Arc::new(always)),
+                None => {
+                    let always = held
+                        .filter(|((_, held, day), ..)| (*held, *day) == (key.1, key.2))
+                        .map(|(_, _, always)| always)
+                        .unwrap_or_else(|| Arc::new(app.stats.always(now, local_day)));
+                    let summary = app.stats.summary(view.span, now, local_day, local_hour);
+                    (summary, always)
+                }
+            };
             faces(app, &mut summary);
             let summary = Arc::new(summary);
             ui.data_mut(|data| data.insert_temp(held_id, (key, summary.clone(), always.clone())));
@@ -143,6 +173,20 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
         data.insert_temp(view_id, view);
     });
 
+    if let Some(error) = failed {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(12.0, 6.0);
+            note(ui, &palette, &error);
+            if theme::link(ui, "Reintentar", theme::semibold(13.5), palette.text).clicked() {
+                app.stats.fm.refresh();
+            }
+        });
+        ui.add_space(16.0);
+    } else if theirs && !summary.stats_fm {
+        widgets::loading_row(ui, &palette, app.locale);
+        ui.data_mut(|data| data.insert_temp(view_id, view));
+        return;
+    }
     match view.tab {
         Tab::Summary => overview(app, ui, &mut view, &summary, &always),
         Tab::Songs | Tab::Artists => ranking_tab(app, ui, &mut view, &summary),
@@ -150,7 +194,11 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
             note(
                 ui,
                 &palette,
-                "Spotify no da una lista de álbumes, así que son los que he contado yo.",
+                if summary.stats_fm {
+                    FROM_STATS_FM
+                } else {
+                    "Spotify no da una lista de álbumes, así que son los que he contado yo."
+                },
             );
             ui.add_space(14.0);
             if summary.top_albums.is_empty() {
@@ -158,7 +206,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
             }
             ranking(app, ui, &summary.top_albums, Of::Albums, 50);
         }
-        Tab::Genres => genres_tab(app, ui, view.span),
+        Tab::Genres => genres_tab(app, ui, view.span, &summary),
         Tab::Habits => habits(ui, &palette, &summary, &always),
     }
     if view.tab == Tab::Summary {
@@ -166,6 +214,65 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
         sources(app, ui, view.span);
     }
     ui.data_mut(|data| data.insert_temp(view_id, view));
+}
+
+const FROM_STATS_FM: &str = "Según stats.fm.";
+
+/// Where the stats.fm user is typed; `offer` adds a way to turn it down.
+fn stats_fm_form(app: &mut App, ui: &mut egui::Ui, offer: bool) {
+    let palette = app.palette;
+    let mut go = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        let field = egui::Frame::new()
+            .fill(palette.surface)
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(egui::Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                widgets::text_edit(
+                    ui,
+                    app.locale,
+                    egui::TextEdit::singleline(&mut app.stats.fm.typed)
+                        .id(egui::Id::unique("mod-statsfm-user"))
+                        .hint_text(
+                            egui::RichText::new("Tu usuario o el enlace de tu perfil")
+                                .color(palette.dim),
+                        )
+                        .font(theme::regular(14.0))
+                        .frame(egui::Frame::NONE)
+                        .desired_width(250.0),
+                )
+            })
+            .inner;
+        go |= field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        if app.stats.fm.is_connecting() {
+            theme::spinner(ui, 18.0, palette.secondary);
+            note(ui, &palette, "Buscándote…");
+        } else {
+            go |= theme::soft_button(ui, &palette, None, "Conectar", false).clicked();
+            if offer
+                && theme::link(ui, "Ahora no", theme::semibold(13.5), palette.secondary).clicked()
+            {
+                app.stats.fm.decline();
+            }
+        }
+    });
+    ui.add_space(6.0);
+    let hint = app.stats.fm.connect_error.clone().unwrap_or_else(|| {
+        "Si entras en stats.fm con Spotify, prueba a dejarlo vacío. Tu perfil tiene que ser público. \
+         No hace falta contraseña."
+            .to_string()
+    });
+    note(ui, &palette, &hint);
+    if go {
+        let spotify = app.user.as_ref().map(|user| user.id.clone());
+        let proxy = app
+            .settings
+            .proxy_config()
+            .unwrap_or_else(crate::settings::ProxyConfig::Invalid);
+        let ctx = ui.ctx().clone();
+        app.stats.fm.connect(spotify.as_deref(), &proxy, &ctx);
+    }
 }
 
 /// Tabs as plain words with a line under the chosen one, so they do not read
@@ -329,6 +436,9 @@ fn rows_for(
         Of::Artists => &summary.top_artists,
         Of::Albums => &summary.top_albums,
     };
+    if summary.stats_fm {
+        return (Some(here.clone()), true);
+    }
     if (counted || app.stats.has_import() || span == Span::Week) && !here.is_empty() {
         return (Some(here.clone()), true);
     }
@@ -352,7 +462,7 @@ fn overview(
     always: &Always,
 ) {
     let palette = app.palette;
-    if app.stats.is_empty() {
+    if app.stats.is_empty() && !summary.stats_fm {
         note(
             ui,
             &palette,
@@ -406,14 +516,14 @@ fn overview(
     if let Some(tab) = open {
         view.tab = tab;
     }
-    let genres = genres(app, view.span);
+    let genres = genres(app, view.span, summary);
     if !genres.is_empty() {
         ui.add_space(30.0);
         theme::text(ui, "Lo que más suena", theme::bold(19.0), palette.text);
         ui.add_space(10.0);
         shares(ui, &palette, &genres[..genres.len().min(5)]);
     }
-    if !app.stats.is_empty() {
+    if !app.stats.is_empty() || summary.stats_fm {
         ui.add_space(30.0);
         theme::text(ui, "Curiosidades", theme::bold(19.0), palette.text);
         ui.add_space(8.0);
@@ -434,7 +544,7 @@ fn ranking_tab(app: &mut App, ui: &mut egui::Ui, view: &mut View, summary: &Summ
         !summary.top_artists.is_empty()
     };
     let (rows, counted) = rows_for(app, view.span, summary, of, view.counted);
-    if here && view.span != Span::Week && !app.stats.has_import() {
+    if here && view.span != Span::Week && !app.stats.has_import() && !summary.stats_fm {
         if let Some(counted) = widgets::chips(
             ui,
             &palette,
@@ -445,7 +555,9 @@ fn ranking_tab(app: &mut App, ui: &mut egui::Ui, view: &mut View, summary: &Summ
         }
         ui.add_space(8.0);
     }
-    let words = if counted {
+    let words = if summary.stats_fm {
+        FROM_STATS_FM
+    } else if counted {
         "Con las veces que las he contado yo."
     } else if view.span == Span::All {
         "Spotify solo mira el último año, y no dice cuántas veces."
@@ -654,7 +766,11 @@ fn bars(ui: &mut egui::Ui, palette: &Palette, bars: &[Bar], height: f32) {
 
 /// Spotify's genres of the artists it ranks, each artist weighing more the
 /// higher it is, as shares of the whole.
-fn genres(app: &App, span: Span) -> Vec<(String, f32)> {
+fn genres(app: &App, span: Span, summary: &Summary) -> Vec<(String, f32)> {
+    if summary.stats_fm {
+        let rows = summary.genres.iter();
+        return rows.map(|(name, part)| (capital(name), *part)).collect();
+    }
     let Some(artists) = app.stats_artists[span.period().index()].get() else {
         return Vec::new();
     };
@@ -669,7 +785,18 @@ fn genres(app: &App, span: Span) -> Vec<(String, f32)> {
 }
 
 /// The decades of the songs Spotify ranks.
-fn decades(app: &App, span: Span) -> Vec<(String, f32)> {
+fn decades(app: &App, span: Span, summary: &Summary) -> Vec<(String, f32)> {
+    let named = |decade: u32| {
+        if decade < 2000 {
+            format!("Los {}", decade % 100)
+        } else {
+            format!("De {decade} a {}", decade + 9)
+        }
+    };
+    if summary.stats_fm {
+        let rows = summary.decades.iter();
+        return rows.map(|(decade, part)| (named(*decade), *part)).collect();
+    }
     let mut sums: std::collections::BTreeMap<u32, f32> = Default::default();
     for track in tracks(app, span.period().index())
         .get()
@@ -689,14 +816,7 @@ fn decades(app: &App, span: Span) -> Vec<(String, f32)> {
     let whole: f32 = sums.values().sum();
     sums.into_iter()
         .rev()
-        .map(|(decade, sum)| {
-            let name = if decade < 2000 {
-                format!("Los {}", decade % 100)
-            } else {
-                format!("De {decade} a {}", decade + 9)
-            };
-            (name, sum / whole)
-        })
+        .map(|(decade, sum)| (named(decade), sum / whole))
         .collect()
 }
 
@@ -757,45 +877,62 @@ fn shares(ui: &mut egui::Ui, palette: &Palette, rows: &[(String, f32)]) {
     }
 }
 
-fn genres_tab(app: &mut App, ui: &mut egui::Ui, span: Span) {
+fn genres_tab(app: &mut App, ui: &mut egui::Ui, span: Span, summary: &Summary) {
     let palette = app.palette;
-    if app.stats_artists[span.period().index()].is_loading() {
+    if !summary.stats_fm && app.stats_artists[span.period().index()].is_loading() {
         widgets::loading_row(ui, &palette, app.locale);
         return;
     }
-    let genres = genres(app, span);
+    let genres = genres(app, span, summary);
     theme::text(ui, "Géneros", theme::bold(19.0), palette.text);
     ui.add_space(4.0);
     if genres.is_empty() {
         note(
             ui,
             &palette,
-            "Spotify no ha dicho los géneros de tus artistas de este tiempo.",
+            "No sé los géneros de tus artistas de este tiempo.",
         );
     } else {
         note(
             ui,
             &palette,
-            "Salen de los géneros que Spotify pone a los artistas que más escuchas.",
+            if summary.stats_fm {
+                FROM_STATS_FM
+            } else {
+                "Salen de los géneros que Spotify pone a los artistas que más escuchas."
+            },
         );
         ui.add_space(10.0);
         shares(ui, &palette, &genres[..genres.len().min(15)]);
     }
-    let decades = decades(app, span);
+    let decades = decades(app, span, summary);
     if !decades.is_empty() {
         ui.add_space(30.0);
         theme::text(ui, "Épocas", theme::bold(19.0), palette.text);
         ui.add_space(4.0);
-        note(ui, &palette, "Cuándo salieron tus canciones más escuchadas.");
+        note(
+            ui,
+            &palette,
+            if summary.stats_fm {
+                "Cuándo salieron tus álbumes más escuchados."
+            } else {
+                "Cuándo salieron tus canciones más escuchadas."
+            },
+        );
         ui.add_space(10.0);
         shares(ui, &palette, &decades);
     }
-    let known: Vec<(&str, u32)> = app.stats_artists[span.period().index()]
-        .get()
-        .into_iter()
-        .flatten()
-        .filter_map(|artist| Some((artist.name.as_str(), artist.popularity?.into())))
-        .collect();
+    let known: Vec<(&str, u32)> = if summary.stats_fm {
+        let fame = summary.fame.iter();
+        fame.map(|(name, fame)| (name.as_str(), *fame)).collect()
+    } else {
+        app.stats_artists[span.period().index()]
+            .get()
+            .into_iter()
+            .flatten()
+            .filter_map(|artist| Some((artist.name.as_str(), artist.popularity?.into())))
+            .collect()
+    };
     let (Some(most), Some(least)) = (
         known.iter().max_by_key(|(_, fame)| *fame),
         known.iter().min_by_key(|(_, fame)| *fame),
@@ -910,9 +1047,13 @@ fn facts(
             ),
         ));
     }
-    if let Some(first) = summary.top_artists.first().filter(|_| summary.plays > 0) {
+    if let Some(first) = summary
+        .top_artists
+        .first()
+        .filter(|first| summary.plays > 0 && first.plays > 0)
+    {
         lines.push((
-            "El que más he contado".into(),
+            "El que más suena".into(),
             format!(
                 "{} es el {} % de lo que escuchas",
                 first.name,
@@ -1062,6 +1203,45 @@ fn sources(app: &mut App, ui: &mut egui::Ui, span: Span) {
     ui.add_space(14.0);
     theme::text(ui, "De dónde salen los números", theme::bold(16.0), palette.text);
     ui.add_space(4.0);
+    if let Some(account) = app.stats.fm.account().cloned() {
+        note(
+            ui,
+            &palette,
+            &format!(
+                "De tu perfil de stats.fm, {}. Se vuelven a mirar cada media hora mientras tengas \
+                 esta página abierta.",
+                account.name
+            ),
+        );
+        ui.add_space(12.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            if app.stats.fm.is_reading(span) {
+                theme::spinner(ui, 18.0, palette.secondary);
+            } else if theme::soft_button(ui, &palette, None, "Mirar otra vez", false).clicked() {
+                app.stats.fm.refresh();
+            }
+            if theme::soft_button(ui, &palette, Some(Icon::ExternalLink), "Abrir stats.fm", false)
+                .clicked()
+                && let Ok(mut address) = reqwest::Url::parse("https://stats.fm")
+            {
+                if let Ok(mut parts) = address.path_segments_mut() {
+                    parts.push(&account.id);
+                }
+                app.actions.push(Action::OpenUrl(address.to_string()));
+            }
+            if theme::soft_button(ui, &palette, None, "Dejar de usar stats.fm", false).clicked() {
+                app.stats.fm.disconnect();
+            }
+        });
+        return;
+    }
+    if !app.stats.fm.is_offered() {
+        note(ui, &palette, "También pueden salir de tu cuenta de stats.fm:");
+        ui.add_space(8.0);
+        stats_fm_form(app, ui, false);
+        ui.add_space(18.0);
+    }
     let since = app
         .stats
         .first()
@@ -1156,7 +1336,7 @@ enum Of {
 fn ranking(app: &mut App, ui: &mut egui::Ui, rows: &[Row], of: Of, count: usize) {
     let palette = app.palette;
     ui.spacing_mut().item_spacing.y = 0.0;
-    let most = rows.first().map_or(1, |row| row.plays).max(1) as f32;
+    let most = rows.iter().map(|row| row.plays).max().unwrap_or(1).max(1) as f32;
     for (index, row) in rows.iter().take(count).enumerate() {
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::click());

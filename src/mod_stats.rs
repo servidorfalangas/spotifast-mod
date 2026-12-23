@@ -45,7 +45,7 @@ impl Play {
 }
 
 /// The span the page shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Span {
     Week,
     #[default]
@@ -114,6 +114,14 @@ pub struct Bar {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Summary {
+    /// The figures are stats.fm's, which also says the three below.
+    pub stats_fm: bool,
+    /// Genres and their share of the whole.
+    pub genres: Vec<(String, f32)>,
+    /// Decades the albums came out in, and their share.
+    pub decades: Vec<(u32, f32)>,
+    /// How well known each artist is, up to 100.
+    pub fame: Vec<(String, u32)>,
     pub plays: u32,
     pub minutes: u32,
     pub songs: u32,
@@ -158,6 +166,8 @@ type Imported = Result<Vec<Play>, String>;
 
 #[derive(Default)]
 pub struct Stats {
+    /// What stats.fm knows, for whoever has an account there.
+    pub fm: crate::mod_statsfm::StatsFm,
     /// Counted by this program, and what Spotify says was just played
     /// elsewhere.
     plays: Vec<Play>,
@@ -176,6 +186,7 @@ impl Stats {
     pub fn load(path: &Path, history: &[crate::api::models::PlayHistory]) -> Self {
         let mut stats = Self {
             file: Some(path.to_path_buf()),
+            fm: crate::mod_statsfm::StatsFm::load(path.with_file_name("mod-statsfm.json")),
             ..Self::default()
         };
         if let Ok(text) = std::fs::read_to_string(path) {
@@ -274,6 +285,7 @@ impl Stats {
     /// Takes in what the reading thread has finished, and starts reading the
     /// saved import the first time. Called while the page shows.
     pub fn poll(&mut self, ctx: &egui::Context) {
+        self.fm.poll();
         if let Some(reading) = &self.reading {
             use std::sync::mpsc::TryRecvError;
             match reading.try_recv() {
@@ -356,26 +368,9 @@ impl Stats {
                 first = Some(play);
             }
         }
-        // Whole weeks, so the calendar's columns start on Mondays.
-        let start = today - weekday(today) as i64 - 52 * 7;
-        let calendar = (start..=today)
-            .map(|day| (minutes.get(&day).copied().unwrap_or(0) / 60_000) as u32)
-            .collect();
-        let mut listened: Vec<i64> = minutes.into_keys().collect();
-        listened.sort_unstable();
-        let (mut run, mut best, mut last) = (0u32, 0u32, i64::MIN);
-        for day in listened {
-            run = if last.checked_add(1) == Some(day) { run + 1 } else { 1 };
-            best = best.max(run);
-            last = day;
-        }
         Always {
-            calendar,
-            today,
-            // Today may still be silent without breaking the run.
-            streak: if last >= today - 1 { run } else { 0 },
-            best_streak: best,
             first: first.map(|play| (row(play, Kind::Song, 1, u64::from(play.ms)), play.at)),
+            ..always_of(&minutes, today)
         }
     }
 
@@ -461,6 +456,35 @@ impl Stats {
     }
 }
 
+/// The calendar and the runs of days, from the milliseconds of each day.
+pub(crate) fn always_of(days: &HashMap<i64, u64>, today: i64) -> Always {
+    // Whole weeks, so the calendar's columns start on Mondays.
+    let start = today - weekday(today) as i64 - 52 * 7;
+    let calendar = (start..=today)
+        .map(|day| (days.get(&day).copied().unwrap_or(0) / 60_000) as u32)
+        .collect();
+    let mut listened: Vec<i64> = days
+        .iter()
+        .filter(|(_, ms)| **ms > 0)
+        .map(|(day, _)| *day)
+        .collect();
+    listened.sort_unstable();
+    let (mut run, mut best, mut last) = (0u32, 0u32, i64::MIN);
+    for day in listened {
+        run = if last.checked_add(1) == Some(day) { run + 1 } else { 1 };
+        best = best.max(run);
+        last = day;
+    }
+    Always {
+        calendar,
+        today,
+        // Today may still be silent without breaking the run.
+        streak: if last >= today - 1 { run } else { 0 },
+        best_streak: best,
+        first: None,
+    }
+}
+
 /// Plays, milliseconds and the last play of each thing counted. A song is
 /// its artist and name, so the single and the album's copy count as one.
 #[derive(Default)]
@@ -532,7 +556,7 @@ fn date(day: i64) -> jiff::civil::Date {
 
 /// The chart: days for a week or a month, weeks for half a year, months for a
 /// year and, for ever, months or years, whichever fit.
-fn bars(span: Span, today: i64, first: i64, days: &HashMap<i64, u64>) -> Vec<Bar> {
+pub(crate) fn bars(span: Span, today: i64, first: i64, days: &HashMap<i64, u64>) -> Vec<Bar> {
     let minutes = |from: i64, to: i64| {
         (from..=to)
             .map(|day| days.get(&day).copied().unwrap_or(0))

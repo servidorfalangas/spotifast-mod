@@ -155,13 +155,18 @@ impl AppDirs {
         self.state.join("session.json")
     }
 
-    /// What was played here, which Spotify never hears about and so
-    /// cannot tell us later. See [`crate::history`].
+    /// Mod: the account Spotify verified last.
+    pub fn mod_last_user_file(&self) -> PathBuf {
+        self.state.join("mod-last-user.json")
+    }
+
     /// Mod: the listening statistics' own file.
     pub fn mod_stats_file(&self) -> PathBuf {
         self.state.join("mod-stats.jsonl")
     }
 
+    /// What was played here, which Spotify never hears about and so
+    /// cannot tell us later. See [`crate::history`].
     pub fn history_file(&self) -> PathBuf {
         self.state.join("history.json")
     }

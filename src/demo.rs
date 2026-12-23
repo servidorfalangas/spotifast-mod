@@ -1566,6 +1566,39 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 }
                 app.open(Page::Stats);
             }
+            // The page with an account of stats.fm.
+            "stats-fm" => {
+                let tracks = app.home.top_tracks_by_period[0].get().cloned();
+                let row = |name: &str, detail: &str, image: Option<&str>| crate::mod_stats::Row {
+                    name: name.into(),
+                    detail: detail.into(),
+                    image: image.map(Into::into),
+                    ..Default::default()
+                };
+                let songs = tracks.unwrap_or_default();
+                let songs = songs.iter().map(|track| {
+                    let album = track.album.as_ref();
+                    row(
+                        &track.name,
+                        track.artists.first().map_or("", |artist| &artist.name),
+                        album.and_then(|album| Some(album.images.first()?.url.as_str())),
+                    )
+                });
+                let artists = app.home.top_artists.get().cloned().unwrap_or_default();
+                let artists = artists.iter().map(|artist| {
+                    let image = artist.images.first().map(|image| image.url.as_str());
+                    row(&artist.name, "", image)
+                });
+                let now = jiff::Timestamp::now().as_second();
+                app.stats = Default::default();
+                app.stats.fm = crate::mod_statsfm::StatsFm::demo(
+                    "falangas",
+                    songs.collect(),
+                    artists.collect(),
+                    crate::mod_stats::local_day(now),
+                );
+                app.open(Page::Stats);
+            }
             "devices" => app.show_devices = true,
             // Home while Spotify has yet to answer for its shelves.
             "home-loading" => {

@@ -145,6 +145,14 @@ pub enum AuthStatus {
     Refused(SignInProblem),
 }
 
+/// Mod: the account verified last, to open with when Spotify does not answer.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LastUser {
+    client_id: String,
+    shared: bool,
+    user: User,
+}
+
 /// Why Spotify turned a sign-in down, for the sign-in screen to explain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignInProblem {
@@ -849,6 +857,14 @@ pub enum Command {
         token: Box<crate::auth::StoredToken>,
         lease: CredentialLease,
         attempt: u64,
+    },
+    /// Mod: Spotify has not said whose this saved grant is, and may not for
+    /// hours. See [`Worker::on_web_unanswered`].
+    WebUnanswered {
+        source: ApiSource,
+        client_id: String,
+        lease: CredentialLease,
+        limited: bool,
     },
     WebVerified {
         source: ApiSource,
@@ -1954,6 +1970,10 @@ impl PlaylistHeaderLookup {
 }
 
 struct Worker {
+    /// Mod: the app is open with an account Spotify has not confirmed.
+    assumed_user: bool,
+    /// Mod: the listener has been told why the app waits.
+    waiting_told: bool,
     soloist_output_volume: crate::soloist::OutputVolume,
     soloist: Option<crate::soloist::Handle>,
     soloist_generation: u64,
@@ -2142,6 +2162,8 @@ impl Worker {
             search_tasks: Vec::new(),
             engine_restart_pending: false,
             signed_in: false,
+            assumed_user: false,
+            waiting_told: false,
             premium: None,
             cancel_signin: None,
             authorizing_source: None,
@@ -2730,9 +2752,21 @@ impl Worker {
                         && self.authorizing_source == Some(source)
                         && self.authorization_attempt == attempt
                     {
+                        // Mod: another account may have signed in this time.
+                        let _ = std::fs::remove_file(self.dirs.mod_last_user_file());
                         self.on_web_signed_in(source, *token);
                     } else if self.authorization_attempt == attempt {
                         self.finish_authorization(source);
+                    }
+                }
+                Command::WebUnanswered {
+                    source,
+                    client_id,
+                    lease,
+                    limited,
+                } => {
+                    if lease.current() {
+                        self.on_web_unanswered(source, &client_id, limited);
                     }
                 }
                 Command::WebVerified {
@@ -3278,14 +3312,38 @@ impl Worker {
         let gateway = Arc::clone(&self.api);
         let commands = self.commands.clone();
         let attempt = self.authorization_attempt;
+        let client_id = token.client_id.clone();
         tokio::spawn(async move {
             let mut wait = Duration::from_secs(2);
+            let unanswered = |limited| {
+                let _ = commands.send(Command::WebUnanswered {
+                    source,
+                    client_id: client_id.clone(),
+                    lease: lease.clone(),
+                    limited,
+                });
+            };
+            // Mod: a limited request waits inside for up to two minutes, so
+            // the silence counts and not only the refusal.
+            let mut silence = Some(Duration::from_secs(8));
             let error = loop {
                 if !lease.current() {
                     let _ = commands.send(Command::SignInEnded { source, attempt });
                     return;
                 }
-                match crate::api::client::unseen(client.me()).await {
+                let me = crate::api::client::unseen(client.me());
+                tokio::pin!(me);
+                let answer = match silence.take() {
+                    Some(limit) => match tokio::time::timeout(limit, &mut me).await {
+                        Ok(answer) => answer,
+                        Err(_) => {
+                            unanswered(client.cooling_down().await);
+                            me.await
+                        }
+                    },
+                    None => me.await,
+                };
+                match answer {
                     Ok(user) => {
                         let _ = commands.send(Command::WebVerified {
                             source,
@@ -3300,9 +3358,17 @@ impl Worker {
                     Err(error) if error.status().is_some_and(|status| status < 500) => break error,
                     Err(error) => {
                         log::warn!("Spotify sign-in verification will retry: {error}");
+                        unanswered(matches!(
+                            error,
+                            ApiError::RateLimited | ApiError::QuotaExhausted
+                        ));
                         tokio::time::sleep(wait).await;
                         wait = (wait * 2).min(Duration::from_secs(60));
-                        if !matches!(gateway.state(source), SessionState::Authorizing) {
+                        // Mod: `Ready` is the account assumed meanwhile.
+                        if !matches!(
+                            gateway.state(source),
+                            SessionState::Authorizing | SessionState::Ready { .. }
+                        ) {
                             let _ = commands.send(Command::SignInEnded { source, attempt });
                             return;
                         }
@@ -3320,6 +3386,79 @@ impl Worker {
                 error,
             });
         });
+    }
+
+    /// Mod: opens the app with the account it had while Spotify answers
+    /// nothing. Its limits can last for hours, and the sign-in screen said
+    /// "Connecting to Spotify…" all that time. The account is the one verified
+    /// last with this grant or, failing that, the one playback is signed in to.
+    fn on_web_unanswered(&mut self, source: ApiSource, client_id: &str, limited: bool) {
+        if self.signed_in
+            || self.authorizing_source.is_some()
+            || !matches!(self.api.state(source), SessionState::Authorizing)
+        {
+            return;
+        }
+        let shared = source == ApiSource::Shared;
+        let known = std::fs::read(self.dirs.mod_last_user_file())
+            .ok()
+            .and_then(|text| serde_json::from_slice::<LastUser>(&text).ok())
+            .filter(|last| last.client_id == client_id && last.shared == shared)
+            .map(|last| last.user)
+            .or_else(|| {
+                let id = self.playback_grant.as_ref()?.username.clone()?;
+                Some(User {
+                    id,
+                    ..User::default()
+                })
+            })
+            .filter(|user| !user.id.is_empty());
+        let reason = if limited {
+            "Spotify ha frenado las consultas de tu Client ID. Durante un rato fallarán algunas listas y búsquedas."
+        } else {
+            "Spotify tarda en contestar. Mira tu conexión; sigo probando."
+        };
+        if !std::mem::replace(&mut self.waiting_told, true) {
+            self.emit(Event::Error(reason.into()));
+        }
+        let Some(user) = known else { return };
+        if self
+            .api
+            .install(source, AccountId::new(user.id.clone()))
+            .is_err()
+        {
+            return;
+        }
+        log::warn!("Spotify has not verified the sign-in; opening with the last known account");
+        self.assumed_user = true;
+        self.signed_in = true;
+        if shared {
+            self.emit(Event::SharedGrant(true));
+        } else {
+            self.emit(Event::WebApp {
+                client_id: Some(client_id.to_string()),
+            });
+        }
+        self.emit(Event::Auth(AuthStatus::Connected {
+            username: user.name().to_string(),
+        }));
+        let premium = user.product.as_deref().map(|product| product == "premium");
+        self.emit(Event::Api(Box::new(ApiResponse::Me(Ok(user)))));
+        self.on_account_checked(premium);
+    }
+
+    fn remember_user(&self, source: ApiSource, client_id: &str, user: &User) {
+        let last = LastUser {
+            client_id: client_id.to_string(),
+            shared: source == ApiSource::Shared,
+            user: user.clone(),
+        };
+        let written = serde_json::to_vec(&last)
+            .map_err(std::io::Error::other)
+            .and_then(|text| std::fs::write(self.dirs.mod_last_user_file(), text));
+        if let Err(error) = written {
+            log::warn!("last account not remembered: {error}");
+        }
     }
 
     fn forget_web_grant(&mut self, source: ApiSource) {
@@ -3380,6 +3519,24 @@ impl Worker {
     }
 
     fn on_web_verified(&mut self, source: ApiSource, token: crate::auth::StoredToken, user: User) {
+        if std::mem::take(&mut self.assumed_user) {
+            // Mod: the late answer for an app already open.
+            self.waiting_told = false;
+            if self
+                .api
+                .account()
+                .is_some_and(|account| account.as_str() == user.id)
+            {
+                self.remember_user(source, &token.client_id, &user);
+                let premium = user.product.as_deref().map(|product| product == "premium");
+                self.emit(Event::Api(Box::new(ApiResponse::Me(Ok(user)))));
+                self.on_account_checked(premium);
+                return;
+            }
+            // It was another account after all: in as if from the start.
+            self.signed_in = false;
+            self.api.set_state(source, SessionState::Authorizing);
+        }
         if !matches!(self.api.state(source), SessionState::Authorizing)
             || source == ApiSource::Personal
                 && self.web_client_id.as_deref() != Some(token.client_id.as_str())
@@ -3396,6 +3553,8 @@ impl Worker {
             self.finish_authorization(source);
             return;
         }
+        self.waiting_told = false;
+        self.remember_user(source, &token.client_id, &user);
         if let Some(tokens) = self.web_tokens[web_slot(source).index()].clone() {
             let notice = self.storage_notice(self.credentials.lease(web_slot(source)));
             tokio::spawn(async move {
@@ -9754,6 +9913,69 @@ mod authorization_tests {
                 ..Default::default()
             },
         );
+    }
+
+    /// Mod: a limited account check left the app on "Connecting to Spotify…".
+    #[test]
+    fn an_unanswered_check_opens_with_the_account_already_known() {
+        let (runtime, mut worker, events) = worker("unanswered");
+        let _entered = runtime.enter();
+        std::fs::create_dir_all(&worker.dirs.state).unwrap();
+        let connected = |events: &std::sync::mpsc::Receiver<Event>| {
+            events
+                .try_iter()
+                .filter_map(|event| match event {
+                    Event::Auth(AuthStatus::Connected { username }) => Some(username),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        // Nobody known: it waits, and says why.
+        worker
+            .api
+            .set_state(ApiSource::Personal, SessionState::Authorizing);
+        worker.on_web_unanswered(ApiSource::Personal, "personal", true);
+        assert!(!worker.signed_in);
+        assert!(
+            events
+                .try_iter()
+                .any(|event| matches!(event, Event::Error(_)))
+        );
+        // Playback knows whose it is.
+        worker.playback_grant = Some(Credentials::with_password("dummy-account", "grant"));
+        worker.on_web_unanswered(ApiSource::Personal, "personal", true);
+        assert_eq!(connected(&events), ["dummy-account"]);
+        assert_eq!(worker.api.account().unwrap().as_str(), "dummy-account");
+        // The late answer completes the account without signing in again.
+        let answer = |id: &str, name: Option<&str>| User {
+            id: id.into(),
+            display_name: name.map(str::to_owned),
+            ..Default::default()
+        };
+        let token = || crate::auth::StoredToken {
+            client_id: "personal".into(),
+            ..Default::default()
+        };
+        worker.on_web_verified(
+            ApiSource::Personal,
+            token(),
+            answer("dummy-account", Some("Listener")),
+        );
+        assert!(worker.signed_in && connected(&events).is_empty());
+        // The next run knows it from the file, and only for the same app.
+        worker.signed_in = false;
+        worker.playback_grant = None;
+        worker
+            .api
+            .set_state(ApiSource::Personal, SessionState::Authorizing);
+        worker.on_web_unanswered(ApiSource::Personal, "another-app", false);
+        assert!(!worker.signed_in);
+        worker.on_web_unanswered(ApiSource::Personal, "personal", false);
+        assert_eq!(connected(&events), ["Listener"]);
+        // It turns out to be someone else: signed in as them.
+        worker.on_web_verified(ApiSource::Personal, token(), answer("other", None));
+        assert_eq!(connected(&events), ["other"]);
+        assert_eq!(worker.api.account().unwrap().as_str(), "other");
     }
 
     #[test]

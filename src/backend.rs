@@ -6004,7 +6004,7 @@ async fn handle(
         },
         ApiRequest::StatsArtists { period } => ApiResponse::StatsArtists {
             period,
-            result: routed!(top_artists(period.as_spotify(), 20)).map(|page| page.items),
+            result: routed!(top_artists(period.as_spotify(), 50)).map(|page| page.items),
         },
         ApiRequest::TopArtists { generation } => ApiResponse::TopArtists {
             generation,

@@ -596,8 +596,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             Some(Icon::Clock),
                             "Tus estadísticas",
                         ) {
-                            app.actions
-                                .push(Action::ShowDialog(crate::model::Dialog::Stats));
+                            app.actions.push(Action::Open(Page::Stats));
                         }
                         if super::widgets::menu_item(
                             ui,

@@ -4047,6 +4047,7 @@ impl App {
                     self.refresh_queue(true);
                 }
             }
+            Page::Stats => self.ensure_loaded(Page::Stats),
             Page::Settings => {}
         }
     }
@@ -7093,6 +7094,8 @@ impl App {
                     self.load_radio(&seed);
                 }
             }
+            // What was played on other devices since.
+            Page::Stats => self.load_recents(true),
             Page::Queue => {
                 if self.network_reachable {
                     self.refresh_queue(true);
@@ -7402,9 +7405,8 @@ impl App {
         });
     }
 
-    /// Mod: asks Spotify for the statistics window's rankings of one period,
-    /// unless they are here or on their way. The songs are the ones Home
-    /// shows, so they are kept where Home looks for them.
+    /// Mod: asks Spotify for the statistics page's rankings of one period,
+    /// unless they are here or on their way.
     pub fn request_stats(&mut self, period: TopPeriod) {
         if !self.network_reachable {
             return;
@@ -7419,26 +7421,25 @@ impl App {
             self.stats_artists[idx] = Loadable::Loading;
             self.backend.api(ApiRequest::StatsArtists { period });
         }
-        let songs = &self.home.top_tracks_by_period[idx];
-        if missing(songs.get().is_some(), matches!(songs, Loadable::Loading)) {
-            let generation = self
-                .home
-                .top_tracks_generations
-                .iter()
-                .copied()
-                .max()
-                .unwrap_or(0)
-                .max(self.home.generation)
-                + 1;
-            self.home.top_tracks_generations[idx] = generation;
-            self.home.top_tracks_by_period[idx] = Loadable::Loading;
-            self.backend.api(ApiRequest::TopTracks {
-                period,
-                offset: 0,
-                full: false,
-                generation,
-            });
+        // The whole list of the Top songs page, which goes to 100.
+        if self.home.top_songs_by_period_loading[idx]
+            || self.home.top_songs_by_period_complete[idx]
+        {
+            return;
         }
+        self.home.top_songs_by_period_loading[idx] = true;
+        self.home.top_songs_generation += 1;
+        let generation = self.home.top_songs_generation;
+        self.home.top_songs_generations[idx] = generation;
+        if self.home.top_songs_by_period[idx].get().is_none() {
+            self.home.top_songs_by_period[idx] = Loadable::Loading;
+        }
+        self.backend.api(ApiRequest::TopTracks {
+            period,
+            offset: 0,
+            full: true,
+            generation,
+        });
     }
 
     pub fn set_top_period(&mut self, period: TopPeriod) {
@@ -9163,6 +9164,7 @@ impl App {
                     }
                     if let Ok(page) = &result {
                         self.note_recent_contexts(&page.items);
+                        self.stats.absorb(&page.items);
                     }
                     let items = result
                         .as_ref()
@@ -9180,7 +9182,10 @@ impl App {
                     self.recents.loading = false;
                     self.recents.loaded_once = true;
                     match result {
-                        Ok(page) => self.absorb_recents(page, limit),
+                        Ok(page) => {
+                            self.stats.absorb(&page.items);
+                            self.absorb_recents(page, limit);
+                        }
                         Err(error) => self.recents.error = Some(error.to_string()),
                     }
                 }

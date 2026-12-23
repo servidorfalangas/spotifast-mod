@@ -164,7 +164,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::Credits { uri, title } => credits(app, ui, &uri, &title),
                 Dialog::ArtistAbout { id } => artist_about(app, ui, &id),
-                Dialog::Stats => super::mod_stats::dialog(app, ui),
                 Dialog::SleepTimer => super::mod_stats::sleep_dialog(app, ui),
                 Dialog::Shortcuts => {
                     theme::text(ui, gettext(locale, "Keyboard shortcuts"), theme::bold(20.0), palette.text);

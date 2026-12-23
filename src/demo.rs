@@ -1511,38 +1511,60 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     app.remote = None;
                 }
             }
-            "stats" => {
-                // Invented listening, heavier in the evenings.
-                let songs = [
-                    "Rosewood",
-                    "Kerala",
-                    "Break Apart",
-                    "Linked",
-                    "Outlier",
-                    "Cirrus",
-                ];
-                let artists = ["Bonobo", "Bonobo", "Rhye", "Bonobo", "Moderat", "Kiasmos"];
-                let now = jiff::Timestamp::now().as_second();
+            "stats" | "stats-empty" => {
                 app.stats = Default::default();
-                for index in 0..240_i64 {
-                    let song = ((index * index) % 11 % 6) as usize;
-                    app.stats.record(crate::mod_stats::Play {
-                        at: now - index * 9_000 - (index % 5) * 1_700,
-                        uri: format!("spotify:track:demo{song}"),
-                        song: songs[song].into(),
-                        artist: artists[song].into(),
-                        artist_id: None,
-                        album: String::new(),
-                        image: None,
-                        ms: 214_000,
-                    });
+                if surface == "stats" {
+                    // Invented listening: a year and a half, more on some
+                    // days and in the evenings, with newcomers now and then.
+                    let songs: Vec<(String, String, String, Option<String>)> = app
+                        .home
+                        .top_tracks
+                        .get()
+                        .into_iter()
+                        .flatten()
+                        .map(|track| {
+                            let album = track.album.clone().unwrap_or_default();
+                            (
+                                track.name.clone(),
+                                track.artists.first().map(|a| a.name.clone()).unwrap_or_default(),
+                                album.name.clone(),
+                                album.images.first().map(|image| image.url.clone()),
+                            )
+                        })
+                        .collect();
+                    let now = jiff::Timestamp::now().as_second();
+                    let midnight = now - now.rem_euclid(86_400);
+                    for day in (0..540_i64).rev() {
+                        let mood = (day * 37 % 23 + day * day % 7) % 19;
+                        for play in 0..mood.min(if day % 13 == 5 { 0 } else { 19 }) {
+                            let pick = (play * play + day * 3) as usize % songs.len().max(1);
+                            let Some((song, artist, album, image)) = songs.get(pick) else {
+                                continue;
+                            };
+                            let hour = [9, 11, 13, 16, 18, 19, 20, 21, 22][(play % 9) as usize];
+                            let at = midnight - day * 86_400 + hour * 3_600 + play * 200;
+                            if at > now || (day > 20 && pick % 5 == 4) {
+                                continue;
+                            }
+                            app.stats.record(crate::mod_stats::Play {
+                                at,
+                                uri: format!("spotify:track:demo{pick}"),
+                                song: song.clone(),
+                                artist: artist.clone(),
+                                artist_id: None,
+                                album: album.clone(),
+                                image: image.clone(),
+                                ms: 160_000 + (pick as u32) * 9_000,
+                            });
+                        }
+                    }
                 }
                 let mut ranked = app.home.top_artists.get().cloned().unwrap_or_default();
                 for held in &mut app.stats_artists {
                     *held = Loadable::Loaded(ranked.clone());
                     ranked.rotate_left(3);
                 }
-                app.dialog = Some(Dialog::Stats);
+                app.open(Page::Stats);
             }
             "devices" => app.show_devices = true,
             // Home while Spotify has yet to answer for its shelves.

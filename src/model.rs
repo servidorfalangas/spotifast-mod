@@ -127,6 +127,8 @@ pub enum Page {
     Radio(String),
     Queue,
     Settings,
+    /// Mod: the listening statistics.
+    Stats,
 }
 
 impl Page {
@@ -148,6 +150,7 @@ impl Page {
             Page::Radio(seed) => format!("radio:{seed}"),
             Page::Queue => "queue".into(),
             Page::Settings => "settings".into(),
+            Page::Stats => "stats".into(),
         }
     }
 
@@ -164,6 +167,7 @@ impl Page {
             "episodes" => Page::Episodes,
             "queue" => Page::Queue,
             "settings" => Page::Settings,
+            "stats" => Page::Stats,
             other => {
                 let (kind, id) = other.split_once(':')?;
                 match kind {
@@ -1145,8 +1149,6 @@ pub enum Dialog {
     ArtistAbout {
         id: String,
     },
-    /// Mod: what was listened to here, counted.
-    Stats,
     /// Mod: when the music should stop by itself.
     SleepTimer,
     /// The signed-in account is not Premium, so nothing will play.

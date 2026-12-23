@@ -477,6 +477,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 Page::Artist(id) => artist::show(app, ui, &id),
                                 Page::Show(id) => show::show(app, ui, &id),
                                 Page::Radio(seed) => radio::radio(app, ui, &seed),
+                                Page::Stats => mod_stats::page(app, ui),
                                 Page::Queue => queue::page(app, ui),
                                 Page::Settings => settings::show(app, ui),
                             }

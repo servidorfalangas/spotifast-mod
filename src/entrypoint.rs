@@ -430,10 +430,6 @@ pub(crate) fn run() -> eframe::Result<()> {
     } else {
         None
     };
-    // Mod: this is the running copy, so look for a newer modded build.
-    if instance.is_some() {
-        spotifast::mod_update::spawn();
-    }
     let default_filter = if cli.verbose {
         "info,librespot=info,spotifast=debug"
     } else {
@@ -492,6 +488,20 @@ pub(crate) fn run() -> eframe::Result<()> {
     let fresh_settings = !dirs.settings_file().exists();
     let mut settings = settings::Settings::load(&dirs.settings_file());
     spotifast::mod_setup::prepare(&dirs.config, &mut settings, fresh_settings);
+    // Mod: this is the running copy, so look for a newer modded build. One
+    // that keeps failing to start gives way to the version before it.
+    let _mod_start = if instance.is_some() {
+        let Some(start) = spotifast::mod_update::start(&waker) else {
+            drop(instance);
+            return Ok(());
+        };
+        if settings.check_for_updates {
+            spotifast::mod_update::check(false, settings.update_automatically);
+        }
+        Some(start)
+    } else {
+        None
+    };
     // An update an earlier run downloaded installs now, before anything
     // opens, when it installs on its own. The helper relaunches the new
     // version with this launch's link and options; it shows the window,

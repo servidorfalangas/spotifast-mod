@@ -160,6 +160,11 @@ impl AppDirs {
         self.state.join("mod-last-user.json")
     }
 
+    /// Mod: which songs each playlist holds.
+    pub fn mod_index_file(&self) -> PathBuf {
+        self.state.join("mod-playlist-songs.json")
+    }
+
     /// Mod: the listening statistics' own file.
     pub fn mod_stats_file(&self) -> PathBuf {
         self.state.join("mod-stats.jsonl")

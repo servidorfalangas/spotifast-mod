@@ -337,10 +337,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let update = app.update.clone();
             // Mod: an update the mod installed in the background.
             let mod_ready = crate::mod_update::ready().filter(|_| update.is_none());
-            if mod_ready.is_some() && !app.mod_update_toasted {
-                app.mod_update_toasted = true;
-                app.toast("Actualización de Spotifast lista: reinicia para usarla");
-            }
             let mod_galley = mod_ready.map(|_| {
                 ui.painter().layout_no_wrap(
                     "Actualización lista · Reiniciar".to_string(),
@@ -589,6 +585,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             &gettext(locale, "Settings"),
                         ) {
                             app.actions.push(Action::Open(Page::Settings));
+                        }
+                        if let Some(id) = app.user_id().map(str::to_string)
+                            && super::widgets::menu_item(
+                                ui,
+                                &palette,
+                                Some(Icon::User),
+                                "Tu perfil",
+                            )
+                        {
+                            app.actions.push(Action::Open(Page::User(id)));
                         }
                         if super::widgets::menu_item(
                             ui,

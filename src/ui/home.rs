@@ -10,6 +10,7 @@ use crate::i18n::gettext;
 use crate::model::{Action, Loadable, Page, RowContext, TopPeriod};
 use crate::theme::{self, Icon};
 
+use super::mod_picks::Picks;
 use super::widgets::{self, TrackRow};
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -857,15 +858,16 @@ fn track_list(
         .collect::<Vec<_>>()
         .into();
     let context = RowContext::Uris(Arc::clone(&uris));
-    for (index, track) in tracks.iter().take(limit).enumerate() {
-        let item = PlayableItem::Track(track.clone());
-        widgets::track_row(
+    let shown = playable(&tracks, limit);
+    let mut picks = Picks::of(app, title, &shown);
+    for (index, item) in shown.iter().enumerate() {
+        let pick = widgets::track_row(
             ui,
             app,
             TrackRow {
                 index,
                 number: None,
-                item: &item,
+                item,
                 context: &context,
                 show_cover: !app.settings.tracklist_compact,
                 show_album: true,
@@ -876,13 +878,15 @@ fn track_list(
                 compact: false,
                 thin: app.settings.tracklist_compact,
                 shift: 0.0,
-                picked: false,
-                picked_songs: &[],
+                picked: picks.has(index),
+                picked_songs: &picks.songs,
                 picked_positions: &[],
                 position: None,
             },
         );
+        picks.note(index, pick);
     }
+    picks.finish(ui, app);
     if let Some(label) = more_label
         && tracks.len() > limit
         && theme::link(ui, label, theme::semibold(14.0), palette.secondary).clicked()
@@ -890,6 +894,16 @@ fn track_list(
         app.actions.push(Action::Open(Page::TopSongs));
     }
     ui.add_space(16.0);
+}
+
+/// Mod: the first `limit` songs, as the rows and the picking take them.
+fn playable(tracks: &[crate::api::models::Track], limit: usize) -> Vec<PlayableItem> {
+    tracks
+        .iter()
+        .take(limit)
+        .cloned()
+        .map(PlayableItem::Track)
+        .collect()
 }
 
 fn top_tracks(app: &mut App, ui: &mut egui::Ui) {
@@ -936,15 +950,16 @@ fn top_tracks(app: &mut App, ui: &mut egui::Ui) {
         .collect::<Vec<_>>()
         .into();
     let context = RowContext::Uris(Arc::clone(&uris));
-    for (index, track) in tracks.iter().take(10).enumerate() {
-        let item = PlayableItem::Track(track.clone());
-        widgets::track_row(
+    let shown = playable(&tracks, 10);
+    let mut picks = Picks::of(app, "top", &shown);
+    for (index, item) in shown.iter().enumerate() {
+        let pick = widgets::track_row(
             ui,
             app,
             TrackRow {
                 index,
                 number: None,
-                item: &item,
+                item,
                 context: &context,
                 show_cover: !app.settings.tracklist_compact,
                 show_album: true,
@@ -955,13 +970,15 @@ fn top_tracks(app: &mut App, ui: &mut egui::Ui) {
                 compact: false,
                 thin: app.settings.tracklist_compact,
                 shift: 0.0,
-                picked: false,
-                picked_songs: &[],
+                picked: picks.has(index),
+                picked_songs: &picks.songs,
                 picked_positions: &[],
                 position: None,
             },
         );
+        picks.note(index, pick);
     }
+    picks.finish(ui, app);
     if tracks.len() > 10
         && theme::link(ui, &*more, theme::semibold(14.0), palette.secondary).clicked()
     {

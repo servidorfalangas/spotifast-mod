@@ -1566,6 +1566,40 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 }
                 app.open(Page::Stats);
             }
+            // Mod: the listener's own profile, with people on it.
+            "profile" => {
+                use crate::mod_profile::{Entry, Profile};
+                let entry = |uri: String, name: &str| Entry {
+                    uri,
+                    name: name.into(),
+                    ..Default::default()
+                };
+                let people = |names: &[&str]| {
+                    let people = names.iter();
+                    Some(people.map(|name| entry(format!("spotify:user:{name}"), name)).collect())
+                };
+                let id = app.user_id().unwrap_or("me").to_string();
+                let profile = Profile {
+                    name: "falangas".into(),
+                    followers: Some(48),
+                    following: Some(3),
+                    playlist_count: Some(4),
+                    artists: ["Bonobo", "Khruangbin", "Nils Frahm"]
+                        .iter()
+                        .map(|name| entry(format!("spotify:artist:{name}"), name))
+                        .collect(),
+                    playlists: ["Gym", "Coche", "Madrugada", "Fiesta"]
+                        .iter()
+                        .map(|name| entry(format!("spotify:playlist:{name}"), name))
+                        .collect(),
+                    follows: people(&["Brais", "Iria", "Xoel"]),
+                    followed_by: people(&["Brais", "Iria"]),
+                    ..Default::default()
+                };
+                app.profiles
+                    .insert(id.clone(), Loadable::Loaded(std::sync::Arc::new(profile)));
+                app.open(Page::User(id));
+            }
             // The page with an account of stats.fm.
             "stats-fm" => {
                 let tracks = app.home.top_tracks_by_period[0].get().cloned();
@@ -1794,6 +1828,16 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     name: "Autumn drives".into(),
                     public: false,
                     add_uris: vec!["spotify:track:trk1".into()],
+                })
+            }
+            // Mod: an album with songs the playlist has and songs it lacks.
+            "duplicate-some" => {
+                app.dialog = Some(Dialog::ConfirmPlaylistDuplicates {
+                    position: None,
+                    playlist_id: "pl1".into(),
+                    playlist_name: "Long Way Home".into(),
+                    items: (0..12).map(|at| PlayableItem::Track(track(at))).collect(),
+                    duplicate_uris: (0..3).map(|at| track(at).uri).collect(),
                 })
             }
             "duplicate" => {
@@ -6225,6 +6269,104 @@ mod tests {
         );
         let checks = crate::ui::widgets::PlaylistChecks::new(&app, &item);
         assert_eq!(checks.mark("drive"), Mark::Unchecked, "all rows read");
+        app.backend.shutdown();
+    }
+
+    /// Mod: Ctrl adds rows to the pick and Shift takes in the ones between,
+    /// in the short lists too.
+    #[test]
+    fn short_song_lists_pick_several_with_ctrl_and_shift() {
+        let (ctx, mut app) = accessible_app("mod-picks");
+        app.backend.set_offline(true);
+        for (page, step) in [(Page::Artist("art0".into()), 1), (Page::Home, 1)] {
+            app.open(page.clone());
+            let draw = |app: &mut App, events, modifiers| {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1280.0, 4000.0),
+                        )),
+                        events: [vec![egui::Event::ModifiersChanged(modifiers)], events].concat(),
+                        ..Default::default()
+                    },
+                    |ui| app.frame_ui(ui),
+                );
+                output.textures_delta.clear();
+                output.platform_output.accesskit_update.unwrap()
+            };
+            let none = egui::Modifiers::NONE;
+            for _ in 0..3 {
+                draw(&mut app, vec![], none);
+            }
+            let tree = draw(&mut app, vec![], none);
+            // The rows of the first list, away from the panels at the sides.
+            let mut rows: Vec<egui::Pos2> = tree
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.label().is_some_and(|label| label.starts_with("Play ")))
+                .filter_map(|(_, node)| node.bounds())
+                .filter(|bounds| bounds.x1 - bounds.x0 > 400.0 && bounds.y1 - bounds.y0 > 30.0)
+                .map(|at| egui::pos2(at.x0 as f32 + 4.0, ((at.y0 + at.y1) / 2.0) as f32))
+                .collect();
+            rows.sort_by(|a, b| a.y.total_cmp(&b.y));
+            assert!(rows.len() >= 5, "{page:?}: {rows:?}");
+            let mut click = |app: &mut App, row: usize, modifiers| {
+                let pos = rows[row * step];
+                draw(app, pointer_click(pos, egui::PointerButton::Primary), modifiers);
+                // Apart, so two clicks are not a double click.
+                draw(app, vec![], none);
+                app.picked_rows(&page)
+                    .map(|rows| rows.iter().copied().collect::<Vec<_>>())
+                    .unwrap_or_default()
+            };
+            assert_eq!(click(&mut app, 0, none), [0]);
+            assert_eq!(click(&mut app, 2, egui::Modifiers::COMMAND), [0, 2]);
+            assert_eq!(click(&mut app, 4, egui::Modifiers::SHIFT), [2, 3, 4]);
+            assert_eq!(click(&mut app, 3, egui::Modifiers::COMMAND), [2, 4]);
+            app.clear_picked_rows();
+        }
+        app.backend.shutdown();
+    }
+
+    /// Mod: some songs held and some not: only the new ones can be added.
+    #[test]
+    fn the_duplicates_question_can_add_only_the_new_songs() {
+        use crate::backend::ApiRequest;
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("mod-only-new");
+        app.backend.set_offline(true);
+        let items: Vec<_> = (0..3).map(|at| PlayableItem::Track(track(at))).collect();
+        let _ = app.backend.take_playlist_add_requests();
+        app.dialog = Some(Dialog::ConfirmPlaylistDuplicates {
+            playlist_id: "gym".into(),
+            playlist_name: "Gym".into(),
+            duplicate_uris: vec![items[1].uri().to_string()],
+            items: items.clone(),
+            position: None,
+        });
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        for label in ["Añadir todas", "Cancel"] {
+            accessible_node(&tree, label, Role::Button);
+        }
+        let node = accessible_node(&tree, "Añadir solo las nuevas", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(node, AccessibleAction::Click, None)],
+        );
+        assert!(app.dialog.is_none());
+        let added: Vec<Vec<String>> = app
+            .backend
+            .take_playlist_add_requests()
+            .into_iter()
+            .filter_map(|request| match request {
+                ApiRequest::AddToPlaylist { uris, .. } => Some(uris),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(added, [[items[0].uri().to_string(), items[2].uri().to_string()]]);
         app.backend.shutdown();
     }
 
@@ -13737,7 +13879,8 @@ mod tests {
         type Pick = fn(&egui::accesskit::Rect) -> bool;
         let targets: [(&str, &str, Pick); 3] = [
             ("album header", "Remove from Your Library", |_| true),
-            ("song row", "Remove from Liked Songs", |b| b.y1 < 700.0),
+            // Mod: a song's tick opens its playlists instead of unliking it.
+            ("song row", "Add to playlist", |b| b.y1 < 700.0),
             ("player bar", "Add to playlist", |b| b.y0 > 700.0),
         ];
         for theme in ["dark", "light"] {

@@ -40,6 +40,10 @@ pub mod milkdrop;
 /// Mod: a song's credits.
 pub mod mod_artist;
 pub mod mod_credits;
+/// Mod: which playlists hold a song.
+pub mod mod_index;
+/// Mod: users' profiles.
+pub mod mod_profile;
 pub mod mod_setup;
 pub mod mod_stats;
 pub mod mod_statsfm;

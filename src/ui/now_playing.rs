@@ -137,24 +137,29 @@ fn contents(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
                 ui.set_width(room);
                 wrapped(ui, &now.title, theme::bold(22.0), palette.text, 2);
             });
-            let saved = app.is_saved(&now.uri).unwrap_or(false);
-            let (icon, color, hover, tooltip) = if saved {
+            let marked = app.has_tick(&now.uri);
+            let (icon, color, hover, tooltip) = if marked {
                 (
-                    Icon::HeartFilled,
+                    Icon::CircleCheck,
                     palette.accent,
                     palette.accent_hover,
-                    "Quitar de Canciones que te gustan",
+                    "Añadir a playlist",
                 )
             } else {
                 (
-                    Icon::Heart,
+                    Icon::CirclePlus,
                     palette.secondary,
                     palette.text,
                     "Añadir a Canciones que te gustan",
                 )
             };
-            if theme::icon_button(ui, icon, 20.0, color, hover, tooltip).clicked() {
-                app.actions.push(Action::ToggleSaved(now.uri.clone()));
+            let response = theme::icon_button(ui, icon, 20.0, color, hover, tooltip);
+            if marked {
+                super::mod_tick::paint_tick(ui, &palette, &response, 20.0);
+            }
+            if let Some(item) = app.now_playing_item() {
+                let popup_id = egui::Id::unique("now-playing-panel-tick");
+                super::mod_tick::act(app, &response, &item, marked, popup_id);
             }
         });
     }

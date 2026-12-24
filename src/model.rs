@@ -129,6 +129,8 @@ pub enum Page {
     Settings,
     /// Mod: the listening statistics.
     Stats,
+    /// Mod: a user's profile, by user id.
+    User(String),
 }
 
 impl Page {
@@ -151,6 +153,7 @@ impl Page {
             Page::Queue => "queue".into(),
             Page::Settings => "settings".into(),
             Page::Stats => "stats".into(),
+            Page::User(id) => format!("user:{id}"),
         }
     }
 
@@ -175,6 +178,7 @@ impl Page {
                     "album" => Page::Album(id.into()),
                     "artist" => Page::Artist(id.into()),
                     "show" => Page::Show(id.into()),
+                    "user" => Page::User(id.into()),
                     "radio" if crate::util::station_uri(id).is_some() => Page::Radio(id.into()),
                     _ => return None,
                 }
@@ -1575,6 +1579,8 @@ pub enum Action {
     DownloadMilkdropPack(usize),
     /// Mod: restart into the update installed in the background.
     RestartForModUpdate,
+    /// Mod: go back to the version before this one.
+    ModGoBack,
     Quit,
 }
 

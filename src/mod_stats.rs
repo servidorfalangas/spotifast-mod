@@ -770,19 +770,26 @@ pub fn long_day_name(day: i64) -> String {
     format!("{} de {}", day_name(day), date(day).year())
 }
 
+/// A Unix time moved to what a clock here showed then.
+fn local(at: i64) -> i64 {
+    at + jiff::Timestamp::from_second(at)
+        .map(|time| i64::from(jiff::tz::TimeZone::system().to_offset(time).seconds()))
+        .unwrap_or(0)
+}
+
 /// The local day a Unix time falls in, counted from 1970.
 pub fn local_day(at: i64) -> i64 {
-    let offset = jiff::Timestamp::from_second(at)
-        .map(|time| i64::from(jiff::tz::TimeZone::system().to_offset(time).seconds()))
-        .unwrap_or(0);
-    (at + offset).div_euclid(DAY)
+    local(at).div_euclid(DAY)
+}
+
+/// The year a Unix time falls in, in UTC.
+pub(crate) fn year(at: i64) -> i32 {
+    date(at.div_euclid(DAY)).year().into()
 }
 
 /// The local hour a Unix time falls in.
 pub fn local_hour(at: i64) -> usize {
-    jiff::Timestamp::from_second(at)
-        .map(|time| time.to_zoned(jiff::tz::TimeZone::system()).hour() as usize)
-        .unwrap_or(0)
+    (local(at).rem_euclid(DAY) / 3_600) as usize
 }
 
 #[cfg(test)]

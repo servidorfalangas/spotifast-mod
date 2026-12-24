@@ -599,18 +599,19 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     }
 
     if !now.is_episode {
-        let saved = app.is_saved(&now.uri).unwrap_or(false);
-        // A liked heart stays green under the pointer, like shuffle.
+        // Mod: Spotify's round plus, and the tick once the song is liked or
+        // in a playlist.
+        let saved = app.has_tick(&now.uri);
         let (icon, color, hover, tooltip) = if saved {
             (
-                Icon::HeartFilled,
+                Icon::CircleCheck,
                 palette.accent,
                 palette.accent_hover,
                 gettext(app.locale, "Add to playlist"),
             )
         } else {
             (
-                Icon::Heart,
+                Icon::CirclePlus,
                 palette.secondary,
                 palette.text,
                 gettext(app.locale, "Save to Liked Songs"),
@@ -626,6 +627,9 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
                 .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
         );
         let response = theme::icon_button(&mut heart_ui, icon, 17.0, color, hover, &tooltip);
+        if saved {
+            super::mod_tick::paint_tick(ui, &palette, &response, 17.0);
+        }
         let popup_id = egui::Id::unique(LIKED_POPUP_ID);
         let query_id = popup_id.with("query");
         let checks_id = popup_id.with("checks");
@@ -680,11 +684,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
                             .inner
                             .clicked();
                         if done {
-                            if !checks.liked {
-                                app.actions.push(Action::ToggleSaved(now.uri.clone()));
-                            }
-                            let changes = checks.changes(app, item);
-                            app.actions.extend(changes);
+                            super::mod_tick::apply(app, item, &checks);
                         }
                         ui.data_mut(|data| {
                             data.insert_temp(query_id, query);
@@ -1123,67 +1123,9 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     {
         app.actions.push(Action::ToggleLyricsPanel);
     }
-    // The Listening activity button is the first to go in a narrow window,
-    // so it never crowds the transport.
-    let left = ui.min_rect().left() - ui.spacing().item_spacing.x - (18.0 + theme::ICON_BUTTON_PAD);
-    if left - transport_right >= TRANSPORT_GAP
-        && theme::icon_button(
-            ui,
-            Icon::Users,
-            18.0,
-            if app.show_friends_panel {
-                palette.accent
-            } else {
-                palette.secondary
-            },
-            palette.text,
-            &gettext(app.locale, "Listening activity"),
-        )
-        .clicked()
-    {
+    // Mod: the Listening activity button and the mod's own.
+    if super::mod_player_bar::buttons(app, ui, transport_right) {
         app.actions.push(Action::ToggleFriendsPanel);
-    }
-    // Mod: the Now playing panel, as in Spotify.
-    let left = ui.min_rect().left() - ui.spacing().item_spacing.x - (18.0 + theme::ICON_BUTTON_PAD);
-    if left - transport_right >= TRANSPORT_GAP
-        && theme::icon_button(
-            ui,
-            Icon::Disc,
-            18.0,
-            if app.show_now_playing_panel {
-                palette.accent
-            } else {
-                palette.secondary
-            },
-            palette.text,
-            "Sonando ahora",
-        )
-        .clicked()
-    {
-        app.actions.push(Action::ToggleNowPlayingPanel);
-    }
-    // Mod: the sleep timer, green while it runs.
-    let left = ui.min_rect().left() - ui.spacing().item_spacing.x - (18.0 + theme::ICON_BUTTON_PAD);
-    if left - transport_right >= TRANSPORT_GAP {
-        let tooltip = match &app.sleep {
-            Some(crate::model::Sleep::At(at)) => format!(
-                "Se para en {} min",
-                at.saturating_duration_since(std::time::Instant::now())
-                    .as_secs()
-                    .div_ceil(60)
-            ),
-            Some(crate::model::Sleep::AfterSong(_)) => "Se para al acabar la canción".to_string(),
-            None => "Temporizador de apagado".to_string(),
-        };
-        let color = if app.sleep.is_some() {
-            palette.accent
-        } else {
-            palette.secondary
-        };
-        if theme::icon_button(ui, Icon::Moon, 18.0, color, palette.text, &tooltip).clicked() {
-            app.actions
-                .push(Action::ShowDialog(crate::model::Dialog::SleepTimer));
-        }
     }
     stream_badge(app, ui, now, transport_right);
 }

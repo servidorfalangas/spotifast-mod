@@ -2530,6 +2530,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         theme::semibold(15.0),
                         palette.text,
                     );
+                    // Mod: which of the mod's own releases this is.
+                    if let Some(release) = crate::mod_update::RELEASE {
+                        theme::text(
+                            ui,
+                            format!("Mod: {release}"),
+                            theme::regular(13.0),
+                            palette.secondary,
+                        );
+                    }
                     theme::text(
                         ui,
                         built_with.as_ref(),
@@ -2551,6 +2560,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     && !app.update_checking
                 {
                     app.actions.push(Action::CheckForUpdates);
+                }
+                // Mod: for a version that works badly.
+                if crate::mod_update::can_go_back()
+                    && theme::soft_button(ui, &palette, None, "Volver a la versión anterior", false)
+                        .clicked()
+                {
+                    app.actions.push(Action::ModGoBack);
                 }
                 if theme::soft_button(
                     ui,

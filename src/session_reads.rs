@@ -407,6 +407,11 @@ pub async fn track_credits(
     Ok(body)
 }
 
+/// Mod: the URI of every song in a playlist, and nothing else about them.
+pub async fn mod_playlist_uris(session: &Session, id: &str) -> anyhow::Result<Vec<String>> {
+    Ok(playlist_uris(session, id).await?.1)
+}
+
 /// Mod: what Spotify's "About the artist" window shows, as the raw answer.
 pub async fn artist_about(
     session: &Session,

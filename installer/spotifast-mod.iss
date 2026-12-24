@@ -89,6 +89,9 @@ Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueN
 ; Lo que deja el actualizador del mod al cambiar de versión.
 Type: files; Name: "{app}\spotifast.old.exe"
 Type: files; Name: "{app}\spotifast.new.exe"
+Type: files; Name: "{app}\spotifast.prev.exe"
+Type: files; Name: "{app}\mod-update.json"
+Type: files; Name: "{app}\mod-version.txt"
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "Abrir Spotifast"; Flags: nowait postinstall skipifsilent

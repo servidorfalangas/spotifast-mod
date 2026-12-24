@@ -10,6 +10,7 @@ use crate::theme::{self, Icon};
 use crate::util;
 
 use super::collection::{Hero, HeroArt, hero, hero_images};
+use super::mod_picks::Picks;
 use super::widgets::{self, TrackRow};
 
 /// Draws the artist page and keeps discography loading placeholders in place.
@@ -47,8 +48,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                     let limit = if page.show_all_top { items.len() } else { 5 };
                     let show_plays = app.has_play_counts(&artist.uri);
                     let render_top = |ui: &mut egui::Ui, app: &mut App| {
-                        for (index, item) in items.iter().take(limit).enumerate() {
-                            widgets::track_row(
+                        let shown = &items[..limit.min(items.len())];
+                        let mut picks = Picks::of(app, "popular", shown);
+                        for (index, item) in shown.iter().enumerate() {
+                            let pick = widgets::track_row(
                                 ui,
                                 app,
                                 TrackRow {
@@ -65,13 +68,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                                     compact: false,
                                     thin: app.settings.tracklist_compact,
                                     shift: 0.0,
-                                    picked: false,
-                                    picked_songs: &[],
+                                    picked: picks.has(index),
+                                    picked_songs: &picks.songs,
                                     picked_positions: &[],
                                     position: None,
                                 },
                             );
+                            picks.note(index, pick);
                         }
+                        picks.finish(ui, app);
                     };
                     if !app.network_reachable {
                         ui.add_enabled_ui(false, |ui| {

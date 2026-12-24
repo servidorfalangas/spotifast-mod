@@ -756,12 +756,14 @@ pub struct App {
     pub show_now_playing_panel: bool,
     /// Mod: when the music stops by itself.
     pub sleep: Option<crate::model::Sleep>,
+    /// Mod: users' profiles, by user id.
+    pub profiles: HashMap<String, Loadable<std::sync::Arc<crate::mod_profile::Profile>>>,
+    /// Mod: which playlists hold each song.
+    pub playlist_songs: crate::mod_index::Index,
     /// Mod: the listening statistics.
     pub stats: crate::mod_stats::Stats,
     /// Mod: Spotify's own ranking of artists for each [`TopPeriod`].
     pub stats_artists: [Loadable<Vec<Artist>>; 3],
-    /// Mod: the background update's toast has been shown.
-    pub mod_update_toasted: bool,
     /// Mod: the credits the Credits dialog shows, by track URI.
     pub credits: HashMap<String, Loadable<crate::mod_credits::Credits>>,
     /// Mod: "About the artist" by artist ID.
@@ -1252,6 +1254,7 @@ impl App {
         // settings beside it until migration binds that password in the store.
         settings.proxy_password_legacy |= dirs.proxy_secret_file().try_exists().unwrap_or(true);
         let plays = crate::history::History::load(&dirs.history_file());
+        let mod_index_file = dirs.mod_index_file();
         let stats = crate::mod_stats::Stats::load(&dirs.mod_stats_file(), plays.plays());
         let tap = crate::vis::AudioTap::new();
         let eq = crate::eq::shared();
@@ -1534,9 +1537,10 @@ impl App {
             show_friends_panel: false,
             show_now_playing_panel: now_playing_open,
             sleep: None,
+            profiles: HashMap::new(),
+            playlist_songs: crate::mod_index::Index::load(mod_index_file),
             stats,
             stats_artists: Default::default(),
-            mod_update_toasted: false,
             credits: HashMap::new(),
             artist_about: HashMap::new(),
             friends: Loadable::NotLoaded,
@@ -3273,6 +3277,21 @@ impl App {
                     }
                     Err(error) => log::warn!("rootlist unavailable: {error}"),
                 },
+                Event::Profile { id, result } => {
+                    // Not one asked for before signing out.
+                    if let Some(held) = self.profiles.get_mut(&id) {
+                        *held = match result {
+                            Ok(profile) => Loadable::Loaded(std::sync::Arc::new(profile)),
+                            Err(error) => Loadable::Failed(error),
+                        };
+                    }
+                }
+                Event::PlaylistSongs {
+                    id,
+                    snapshot,
+                    turn,
+                    result,
+                } => self.playlist_songs.received(turn, id, snapshot, result),
                 Event::Credits { uri, result } => {
                     if let Some(state) = self.credits.get_mut(&uri) {
                         *state = match result {
@@ -4048,6 +4067,11 @@ impl App {
                 }
             }
             Page::Stats => self.ensure_loaded(Page::Stats),
+            // Mod: also what the page's Retry asks for.
+            Page::User(id) => {
+                self.profiles.remove(&id);
+                self.load_profile(&id);
+            }
             Page::Settings => {}
         }
     }
@@ -4084,6 +4108,8 @@ impl App {
         self.friends_fetched_at = None;
         self.friends_generation += 1;
         self.stats_artists = Default::default();
+        self.playlist_songs.forget();
+        self.profiles.clear();
         // Answers still on their way belong to the signed-out account's
         // Home.
         self.home = HomeData {
@@ -4878,6 +4904,62 @@ impl App {
         }
     }
 
+    /// Mod: asks for a profile unless it is here or on its way.
+    pub fn load_profile(&mut self, id: &str) {
+        // It comes over the playback session, which takes a moment to start.
+        if self.network_reachable && self.local_ready && !self.profiles.contains_key(id) {
+            self.profiles.insert(id.to_string(), Loadable::Loading);
+            self.backend.send(Command::Profile(id.to_string()));
+        }
+    }
+
+    /// Mod: whether the song has the green tick: it is liked, or in a
+    /// playlist the account may edit.
+    pub fn has_tick(&self, uri: &str) -> bool {
+        self.is_saved(uri) == Some(true) || self.playlist_songs.holds(uri)
+    }
+
+    /// Mod: reads the playlists that are new or changed, one at a time.
+    fn read_playlist_songs(&mut self) {
+        // `local_ready`: they come over the playback session.
+        if !self.is_connected() || self.offline || !self.network_reachable || !self.local_ready {
+            return;
+        }
+        let (Some(user), Some(playlists)) = (self.user_id(), self.library.playlists.get()) else {
+            return;
+        };
+        let user = user.to_string();
+        let mut index = std::mem::take(&mut self.playlist_songs);
+        let lists = playlists
+            .iter()
+            .filter(|playlist| self.can_edit_playlist(playlist))
+            .map(|playlist| (playlist.id.as_str(), playlist.snapshot_id.as_deref()));
+        let next = index.next(&user, lists);
+        if let Some((file, text)) = index.unsaved() {
+            self.files
+                .write(&file, text, fastframe_file::Access::Private);
+        }
+        self.playlist_songs = index;
+        if let Some((id, snapshot, turn)) = next {
+            self.backend
+                .send(Command::PlaylistSongs { id, snapshot, turn });
+        }
+    }
+
+    /// Mod: shows what the mod's own updater has to say.
+    fn tell_mod_news(&mut self) {
+        if crate::mod_update::OWN && self.update_checking {
+            self.update_checking = crate::mod_update::is_checking();
+        }
+        for news in crate::mod_update::take_news() {
+            if news.error {
+                self.toast_error(news.text);
+            } else {
+                self.toast(news.text);
+            }
+        }
+    }
+
     /// Mod: stops the music when the sleep timer says so.
     fn sleep_when_due(&mut self, ctx: &egui::Context) {
         let due = match &self.sleep {
@@ -4889,9 +4971,22 @@ impl App {
                 ctx.request_repaint_after(left.min(Duration::from_secs(30)));
                 left.is_zero()
             }
-            Some(crate::model::Sleep::AfterSong(uri)) => {
-                self.now_playing().is_none_or(|now| now.uri != *uri)
-            }
+            Some(crate::model::Sleep::AfterSong(uri)) => match self.now_playing() {
+                None => true,
+                Some(now) if now.uri != *uri => true,
+                // Paused, or its length is not known yet.
+                Some(now) if !now.playing || now.duration_ms == 0 => false,
+                Some(now) => {
+                    // Just before the end: the next song is not heard, and a
+                    // song on repeat stops too. Another device takes longer
+                    // to obey.
+                    let early = if self.target() == Target::Local { 250 } else { 1_000 };
+                    let left = now.duration_ms.saturating_sub(now.position_ms);
+                    let left = Duration::from_millis(u64::from(left.saturating_sub(early)));
+                    ctx.request_repaint_after(left.min(Duration::from_secs(30)));
+                    left.is_zero()
+                }
+            },
         };
         if !due {
             return;
@@ -4905,6 +5000,8 @@ impl App {
 
     fn tick(&mut self, ctx: &egui::Context) {
         self.sleep_when_due(ctx);
+        self.read_playlist_songs();
+        self.tell_mod_news();
         self.poll_custom_themes(ctx);
         self.retry_soloist_when_due(ctx);
         self.apply_soloist_prefs_when_due(ctx);
@@ -7096,6 +7193,7 @@ impl App {
             }
             // What was played on other devices since.
             Page::Stats => self.load_recents(true),
+            Page::User(id) => self.load_profile(&id),
             Page::Queue => {
                 if self.network_reachable {
                     self.refresh_queue(true);
@@ -12933,7 +13031,12 @@ impl App {
             .filter(|uri| existing.contains(*uri))
             .map(str::to_string)
             .collect();
-        if !duplicates.is_empty() || page.items.is_complete() {
+        // Mod: with several songs, finding some says nothing of the others
+        // while part of the playlist is unread: adding only the new ones
+        // needs the whole answer.
+        if page.items.is_complete()
+            || !duplicates.is_empty() && duplicates.len() == items.len()
+        {
             Some(duplicates)
         } else {
             None
@@ -13162,6 +13265,8 @@ impl App {
             }
         }
 
+        self.playlist_songs
+            .added(&playlist_id, items.iter().map(PlayableItem::uri));
         self.prepare_playlist_mutation(&playlist_id);
         let added = items.len().try_into().unwrap_or(u32::MAX);
         let added_by = self.user_id().map(|id| UserRef {
@@ -13947,6 +14052,7 @@ impl App {
                     .get(&playlist_id)
                     .and_then(|page| page.playlist.get())
                     .and_then(|playlist| playlist.snapshot_id.clone());
+                self.playlist_songs.removed(&playlist_id, &uris);
                 self.prepare_playlist_mutation(&playlist_id);
                 if let Some(page) = self.playlist_pages.get_mut(&playlist_id) {
                     page.local_additions
@@ -15179,6 +15285,13 @@ impl App {
                     );
                 }
             }
+            Action::ModGoBack => match crate::mod_update::go_back() {
+                Ok(()) => self.apply(Action::RestartForModUpdate, ctx),
+                Err(error) => {
+                    log::warn!("mod update: unable to go back: {error:#}");
+                    self.toast_error("No se ha podido volver a la versión anterior.");
+                }
+            },
             Action::RestartForModUpdate => {
                 crate::mod_update::restart();
                 self.apply(Action::Quit, ctx);
@@ -15273,8 +15386,14 @@ impl App {
 
     fn check_for_updates(&mut self, manual: bool) {
         // Mod: the official updater would replace this build; the mod updates
-        // itself from its own releases at each start (`mod_update`).
-        if cfg!(windows) {
+        // itself from its own releases at each start (`mod_update`), and when
+        // asked. Noted as done, or `tick` would try again every few seconds.
+        if crate::mod_update::OWN {
+            self.last_update_check = Some(Instant::now());
+            if manual {
+                crate::mod_update::check(true, true);
+                self.update_checking = crate::mod_update::is_checking();
+            }
             return;
         }
         if self.update_checking
@@ -26182,6 +26301,45 @@ mod tests {
         assert_eq!(app.backend.take_playlist_cache_loads().len(), 1);
     }
 
+    /// Mod: "when the song ends" stops before the next one sounds, also with
+    /// the song on repeat, and waits while it is paused.
+    #[test]
+    fn the_sleep_timer_stops_before_the_song_ends() {
+        let mut app = test_app("mod-sleep");
+        app.backend.set_offline(true);
+        let ctx = egui::Context::default();
+        let stops = |app: &App| {
+            let stops = app.actions.iter();
+            stops.filter(|action| matches!(action, Action::TogglePlay)).count()
+        };
+        let play = |app: &mut App, uri: &str, left: u32, playback: Playback| {
+            app.local_ready = true;
+            app.local.connected = true;
+            app.local.playback = playback;
+            app.local.position_ms = 200_000 - left;
+            app.local.position_at = Some(Instant::now());
+            app.local.track = Some(crate::player::LocalTrack {
+                uri: uri.into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            });
+            app.sleep_when_due(&ctx);
+        };
+        let uri = "spotify:track:a";
+        app.sleep = Some(crate::model::Sleep::AfterSong(uri.into()));
+        play(&mut app, uri, 100_000, Playback::Playing);
+        assert!(app.sleep.is_some() && stops(&app) == 0, "halfway through");
+        play(&mut app, uri, 100, Playback::Paused);
+        assert!(app.sleep.is_some() && stops(&app) == 0, "paused");
+        play(&mut app, uri, 100, Playback::Playing);
+        assert!(app.sleep.is_none() && stops(&app) == 1, "about to end");
+        // Skipped by hand: the song ended all the same.
+        app.sleep = Some(crate::model::Sleep::AfterSong(uri.into()));
+        play(&mut app, "spotify:track:b", 100_000, Playback::Playing);
+        assert!(app.sleep.is_none() && stops(&app) == 2);
+        app.backend.shutdown();
+    }
+
     /// Mod: the Now playing panel asks for the artist on every frame. A read
     /// that failed was sent again each time, without a pause.
     #[test]
@@ -26201,6 +26359,66 @@ mod tests {
             "a failed read waits instead of being asked again each frame"
         );
         app.backend.shutdown();
+    }
+
+    /// Mod: with several songs, finding one in the part of the playlist that
+    /// was read says nothing of the others.
+    #[test]
+    fn a_partly_read_playlist_is_checked_whole_before_adding_several_songs() {
+        let mut app = headless_app();
+        let row = |uri: &str| cached_playlist_row(uri);
+        app.playlist_pages.insert(
+            "mix".into(),
+            PlaylistPage {
+                items: PagedList {
+                    items: vec![row("spotify:track:a")],
+                    total: Some(300),
+                    next_offset: Some(1),
+                    loaded_once: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        let item = |uri: &str| row(uri).playable().unwrap().clone();
+        let (a, b) = (item("spotify:track:a"), item("spotify:track:b"));
+        assert_eq!(
+            app.local_playlist_duplicates("mix", std::slice::from_ref(&a)),
+            Some(vec!["spotify:track:a".to_string()])
+        );
+        assert_eq!(app.local_playlist_duplicates("mix", &[a.clone(), b.clone()]), None);
+        app.playlist_pages.get_mut("mix").unwrap().items.next_offset = None;
+        app.playlist_pages.get_mut("mix").unwrap().items.total = Some(1);
+        assert_eq!(
+            app.local_playlist_duplicates("mix", &[a, b]),
+            Some(vec!["spotify:track:a".to_string()])
+        );
+    }
+
+    /// Mod: a song in a playlist has the tick without being liked, and one
+    /// just added has it at once.
+    #[test]
+    fn songs_in_a_playlist_have_the_tick() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        let next = app
+            .playlist_songs
+            .next("me", [("mix", Some("1"))].into_iter())
+            .unwrap();
+        app.playlist_songs
+            .received(next.2, next.0, next.1, Ok(vec!["spotify:track:a".into()]));
+        assert!(app.has_tick("spotify:track:a"));
+        assert!(!app.has_tick("spotify:track:b"));
+        let b = cached_playlist_row("spotify:track:b");
+        app.add_to_playlist_now(
+            "mix".into(),
+            "Mix".into(),
+            vec![b.playable().unwrap().clone()],
+            None,
+        );
+        assert!(app.has_tick("spotify:track:b"));
+        app.reset_data();
+        assert!(!app.has_tick("spotify:track:a"));
     }
 
     /// Mod: credits and "About the artist" that failed are asked again once

@@ -939,6 +939,14 @@ pub enum Command {
     Lyrics(Box<LyricsRequest>),
     /// Mod: a song's credits, by track URI.
     Credits(String),
+    /// Mod: a user's profile, by user id.
+    Profile(String),
+    /// Mod: every song a playlist holds, for [`crate::mod_index`].
+    PlaylistSongs {
+        id: String,
+        snapshot: Option<String>,
+        turn: u64,
+    },
     /// Mod: an artist's biography and the rest of "About the artist".
     ArtistAbout(String),
     /// The account's playlist tree, folders and all, from the session.
@@ -1164,6 +1172,18 @@ pub enum Event {
     ArtistAbout {
         uri: String,
         result: Result<crate::mod_artist::About, String>,
+    },
+    /// Mod: the answer to [`Command::Profile`].
+    Profile {
+        id: String,
+        result: Result<crate::mod_profile::Profile, String>,
+    },
+    /// Mod: the answer to [`Command::PlaylistSongs`].
+    PlaylistSongs {
+        id: String,
+        snapshot: Option<String>,
+        turn: u64,
+        result: Result<Vec<String>, String>,
     },
     /// Mod: a song's credits; `Ok(None)` when Spotify has none.
     Credits {
@@ -2911,6 +2931,10 @@ impl Worker {
                 }
                 Command::Lyrics(request) => self.fetch_lyrics(*request),
                 Command::Credits(uri) => self.fetch_credits(uri),
+                Command::Profile(id) => self.fetch_profile(id),
+                Command::PlaylistSongs { id, snapshot, turn } => {
+                    self.fetch_playlist_songs(id, snapshot, turn)
+                }
                 Command::ArtistAbout(uri) => self.fetch_artist_about(uri),
                 Command::Rootlist => self.fetch_rootlist(),
                 Command::RootlistFinished { generation, result } => {
@@ -5161,6 +5185,62 @@ impl Worker {
                 _ => Err("Spotifast no tiene una sesión de Spotify".to_string()),
             };
             let _ = events.send(Event::ArtistAbout { uri, result });
+            waker.wake();
+        });
+    }
+
+    fn fetch_profile(&self, id: String) {
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        let engine = self.engine.clone();
+        tokio::spawn(async move {
+            let result = match engine {
+                Some(engine) => match tokio::time::timeout(
+                    Duration::from_secs(20),
+                    crate::mod_profile::read(engine.session(), &id),
+                )
+                .await
+                {
+                    Ok(Ok(profile)) => Ok(profile),
+                    Ok(Err(error)) => {
+                        log::warn!("profile {id}: {error:#}");
+                        Err("No se ha podido cargar el perfil.".to_string())
+                    }
+                    Err(_) => Err("Spotify tarda en dar el perfil.".to_string()),
+                },
+                None => Err("Activa la reproducción en este ordenador para ver perfiles.".into()),
+            };
+            let _ = events.send(Event::Profile { id, result });
+            waker.wake();
+        });
+    }
+
+    /// Mod: reads a playlist's songs through the playback session, which
+    /// does not count against the Web API's quota.
+    fn fetch_playlist_songs(&self, id: String, snapshot: Option<String>, turn: u64) {
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        let engine = self.engine.clone();
+        tokio::spawn(async move {
+            let result = match engine {
+                Some(engine) => match tokio::time::timeout(
+                    Duration::from_secs(60),
+                    session_reads::mod_playlist_uris(engine.session(), &id),
+                )
+                .await
+                {
+                    Ok(Ok(uris)) => Ok(uris),
+                    Ok(Err(error)) => Err(format!("{error:#}")),
+                    Err(_) => Err("timed out".to_string()),
+                },
+                None => Err("no playback session".to_string()),
+            };
+            let _ = events.send(Event::PlaylistSongs {
+                id,
+                snapshot,
+                turn,
+                result,
+            });
             waker.wake();
         });
     }

@@ -660,8 +660,7 @@ fn read_albums(part: &mut Part, items: &Value) {
             Value::String(date) => date.get(..4).and_then(|year| year.parse().ok()),
             Value::Number(at) => at
                 .as_i64()
-                .and_then(|at| jiff::Timestamp::from_millisecond(at).ok())
-                .map(|at| at.to_zoned(jiff::tz::TimeZone::UTC).year() as u32),
+                .map(|at| crate::mod_stats::year(at.div_euclid(1_000)) as u32),
             _ => None,
         };
         if let Some(year) = year.filter(|year: &u32| (1900..2100).contains(year)) {

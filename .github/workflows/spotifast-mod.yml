@@ -1,26 +1,29 @@
 name: Spotifast mod
 
 # Every day, and whenever the mod changes, put the mod (this repository's
-# src/) on top of the newest Spotifast release from crmne/spotifast, build it
-# for Windows and publish it as a release of this repository. The PC's
-# update script downloads the newest release from here.
+# src/ and its translations) on top of the newest Spotifast release from
+# crmne/spotifast, test it, build it for Windows and publish it as a release
+# of this repository. Spotifast updates itself from there at each start.
 #
-# If the mod no longer fits the new release (a merge conflict) or the build
-# fails, nothing is published, so the PC keeps the version it has.
+# If the mod no longer fits the new release (a merge conflict), or the tests
+# or the build fail, nothing is published, so every PC keeps the version it
+# has. A pull request goes through the same steps and publishes nothing: its
+# spotifast.exe is left in the run's artifacts to try it.
 
 on:
   schedule:
     - cron: "17 5 * * *"
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: spotifast-mod
-  cancel-in-progress: false
+  group: spotifast-mod-${{ github.event_name == 'pull_request' && github.ref || 'release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -54,10 +57,15 @@ jobs:
             target=$(git -C upstream rev-parse "$tag^{commit}")
             label="$tag"
           fi
-          mod=$(git rev-parse --short=8 HEAD:src)
+          # Everything of the mod's that ends up in what is published.
+          mod=$(git rev-parse HEAD:src HEAD:assets/i18n HEAD:installer \
+            | git hash-object --stdin | cut -c1-8)
           release="${label}-mod-${mod}"
           release=${release//+/-}
-          if git ls-remote --exit-code --tags origin "refs/tags/$release" >/dev/null; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "Solo se prueba: $release"
+            build=true
+          elif git ls-remote --exit-code --tags origin "refs/tags/$release" >/dev/null; then
             echo "Ya publicado: $release"
             build=false
           else
@@ -69,6 +77,36 @@ jobs:
             echo "target=$target"
             echo "release=$release"
           } >> "$GITHUB_OUTPUT"
+
+  tests:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: mod
+      - name: Put the mod on top of the Spotifast release
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone -q --filter=blob:none "$UPSTREAM" app
+          mod/tools/mod-aplicar.sh app "${{ needs.plan.outputs.target }}"
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev \
+            libwayland-dev libgl1-mesa-dev cmake libclang-dev
+      - name: Pinned toolchain
+        working-directory: app
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: tests
+          workspaces: app
+      - name: Tests
+        working-directory: app
+        run: cargo test --lib --no-default-features --features demo
 
   windows:
     needs: plan
@@ -85,20 +123,7 @@ jobs:
         run: |
           set -euo pipefail
           git clone -q --filter=blob:none "$UPSTREAM" app
-          cd app
-          git config user.name "spotifast-mod"
-          git config user.email "spotifast-mod@users.noreply.github.com"
-          base=$(cat ../mod/UPSTREAM_BASE)
-          target="${{ needs.plan.outputs.target }}"
-          git checkout -q -b mod "$base"
-          rm -rf src
-          cp -r ../mod/src src
-          git add -A
-          git commit -q -m "Spotifast mod"
-          if [ "$target" != "$base" ]; then
-            git rebase --onto "$target" "$base" mod
-          fi
-          git log --oneline -2
+          mod/tools/mod-aplicar.sh app "${{ needs.plan.outputs.target }}"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
@@ -115,11 +140,14 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+      # The build knows which release it is, to update itself later. A pull
+      # request's is none, so it stays as it is when somebody tries it.
+      - name: Release name
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: echo "SPOTIFAST_MOD_RELEASE=${{ needs.plan.outputs.release }}" >> "$GITHUB_ENV"
       - name: Build
         working-directory: app
-        env:
-          # The build knows which release it is, to update itself later.
-          SPOTIFAST_MOD_RELEASE: ${{ needs.plan.outputs.release }}
         run: cargo build --release --target x86_64-pc-windows-msvc
       - name: Check the binary starts
         working-directory: app
@@ -134,6 +162,25 @@ jobs:
             "/DBinary=$PWD\app\target\x86_64-pc-windows-msvc\release\spotifast.exe" `
             "/DAppSource=$PWD\app" "/DOutputDir=$PWD\dist" mod\installer\spotifast-mod.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item app\target\x86_64-pc-windows-msvc\release\spotifast.exe dist\
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spotifast-windows
+          path: dist
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [plan, tests, windows]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: spotifast-windows
+          path: dist
       - name: Publish the release
         shell: bash
         env:
@@ -141,9 +188,9 @@ jobs:
         run: |
           set -euo pipefail
           release="${{ needs.plan.outputs.release }}"
-          cp app/target/x86_64-pc-windows-msvc/release/spotifast.exe spotifast.exe
-          gh release create "$release" spotifast.exe dist/SpotifastMod-Setup.exe \
+          gh release create "$release" dist/spotifast.exe dist/SpotifastMod-Setup.exe \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
+            --latest \
             --title "$release" \
             --notes "Spotifast con el mod. Para instalarlo en otro PC: SpotifastMod-Setup.exe. Sobre ${{ needs.plan.outputs.target }} de crmne/spotifast."

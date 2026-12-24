@@ -13,7 +13,11 @@ pub mod library;
 mod line;
 pub mod login;
 mod lyrics;
+mod mod_picks;
+mod mod_player_bar;
+mod mod_profile;
 mod mod_stats;
+mod mod_tick;
 pub mod new_releases;
 mod now_playing;
 pub mod player_bar;
@@ -478,6 +482,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 Page::Show(id) => show::show(app, ui, &id),
                                 Page::Radio(seed) => radio::radio(app, ui, &seed),
                                 Page::Stats => mod_stats::page(app, ui),
+                                Page::User(id) => mod_profile::page(app, ui, &id),
                                 Page::Queue => queue::page(app, ui),
                                 Page::Settings => settings::show(app, ui),
                             }

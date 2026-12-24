@@ -455,12 +455,14 @@ fn songs(app: &mut App, ui: &mut egui::Ui, results: &SearchResults, limit: usize
         .cloned()
         .map(PlayableItem::Track)
         .collect();
-    for (index, item) in items.iter().take(limit).enumerate() {
+    let shown = &items[..limit.min(items.len())];
+    let mut picks = super::mod_picks::Picks::of(app, "songs", shown);
+    for (index, item) in shown.iter().enumerate() {
         // A search result plays on its own, and Spotify continues with what
         // follows it (autoplay), as the Spotify apps do; the other results are
         // not a queue. A one-song list loads as that song's own context.
         let context = RowContext::Uris(Arc::from([item.uri().to_string()]));
-        widgets::track_row(
+        let pick = widgets::track_row(
             ui,
             app,
             TrackRow {
@@ -477,13 +479,15 @@ fn songs(app: &mut App, ui: &mut egui::Ui, results: &SearchResults, limit: usize
                 compact: limit != usize::MAX,
                 thin: false,
                 shift: 0.0,
-                picked: false,
-                picked_songs: &[],
+                picked: picks.has(index),
+                picked_songs: &picks.songs,
                 picked_positions: &[],
                 position: None,
             },
         );
+        picks.note(index, pick);
     }
+    picks.finish(ui, app);
 }
 
 fn artist_card(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {

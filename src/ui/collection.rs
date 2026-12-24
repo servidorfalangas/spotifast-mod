@@ -2866,7 +2866,7 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
             let owner_id = playlist.owner.id.as_deref();
             let others = other_adders(owner_id, &page.contributors, &user_id);
             let made_together = playlist.collaborative || !others.is_empty();
-            let mut byline = vec![(owner_name(app, playlist).to_string(), None)];
+            let mut byline = vec![(owner_name(app, playlist).to_string(), owner_page(playlist))];
             if let Some(saves) = playlist.followers.as_ref().map(|followers| followers.total) {
                 byline.push((saves_text(app.locale, saves), None));
             }
@@ -3240,7 +3240,7 @@ pub fn album(app: &mut App, ui: &mut egui::Ui, id: &str) {
 
 fn playlist_loading_hero(app: &mut App, ui: &mut egui::Ui, playlist: &Playlist) {
     let images = hero_images(&playlist.images, None, false, HeroArt::of(app));
-    let mut byline = vec![(owner_name(app, playlist).to_string(), None)];
+    let mut byline = vec![(owner_name(app, playlist).to_string(), owner_page(playlist))];
     let count = playlist.track_total();
     if count > 0 {
         byline.push((song_count(app.locale, count), None));
@@ -3644,6 +3644,13 @@ const SPOTIFY_USER: &str = "spotify";
 
 fn spotify_owned(owner_id: Option<&str>) -> bool {
     owner_id == Some(SPOTIFY_USER)
+}
+
+/// Mod: the profile of a playlist's owner, unless it is Spotify itself.
+fn owner_page(playlist: &Playlist) -> Option<Page> {
+    let id = playlist.owner.id.as_deref();
+    let id = id.filter(|id| !id.is_empty() && !spotify_owned(Some(id)))?;
+    Some(Page::User(id.to_string()))
 }
 
 /// The owner's name for a playlist's byline. A header read over the

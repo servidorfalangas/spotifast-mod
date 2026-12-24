@@ -757,14 +757,21 @@ impl PlaylistChecks {
                 Some(_) => {
                     holding.insert(id);
                 }
-                None => {
-                    unread.insert(id);
-                }
+                // Mod: a playlist not opened yet was still read for the tick.
+                None => match app.playlist_songs.list_holds(&id, item.uri()) {
+                    Some(true) => {
+                        holding.insert(id);
+                    }
+                    Some(false) => {}
+                    None => {
+                        unread.insert(id);
+                    }
+                },
             }
         }
         Self {
             uri: item.uri().to_string(),
-            liked: true,
+            liked: app.is_saved(item.uri()) == Some(true),
             chosen: holding.clone(),
             holding,
             unread,
@@ -2399,17 +2406,13 @@ pub(crate) fn heart_cell(
     if !row.item.is_track() {
         return;
     }
-    let saved = app.is_saved(row.item.uri());
-    let hidden = heart_hidden(ui, look, saved, id);
-    let (icon, color, hover, tooltip) = heart_look(app, saved);
-    if theme::icon_button_in_cell(
+    let marked = app.has_tick(row.item.uri());
+    let hidden = heart_hidden(ui, look, marked, id);
+    let (icon, color, hover, tooltip) = heart_look(app, marked);
+    let response = theme::icon_button_in_cell(
         ui, id, heart_rect, icon, 16.0, color, hover, hidden, &tooltip,
-    )
-    .clicked()
-    {
-        app.actions
-            .push(Action::ToggleSaved(row.item.uri().to_string()));
-    }
+    );
+    song_tick(ui, app, row, &response, marked, id);
 }
 
 /// The Like button centred in `rect`, sensed as `id`, for a painted table
@@ -2426,13 +2429,27 @@ pub(crate) fn heart_button_at(
     if !row.item.is_track() {
         return;
     }
-    let saved = app.is_saved(row.item.uri());
-    let hidden = heart_hidden(ui, look, saved, id);
-    let (icon, color, hover, tooltip) = heart_look(app, saved);
-    if theme::icon_button_at(ui, id, rect, icon, 16.0, color, hover, hidden, &tooltip).clicked() {
-        app.actions
-            .push(Action::ToggleSaved(row.item.uri().to_string()));
+    let marked = app.has_tick(row.item.uri());
+    let hidden = heart_hidden(ui, look, marked, id);
+    let (icon, color, hover, tooltip) = heart_look(app, marked);
+    let response =
+        theme::icon_button_at(ui, id, rect, icon, 16.0, color, hover, hidden, &tooltip);
+    song_tick(ui, app, row, &response, marked, id);
+}
+
+/// Mod: the tick over the button, and what a click on it does.
+fn song_tick(
+    ui: &Ui,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    response: &egui::Response,
+    marked: bool,
+    id: egui::Id,
+) {
+    if marked {
+        super::mod_tick::paint_tick(ui, &app.palette, response, 16.0);
     }
+    super::mod_tick::act(app, response, row.item, marked, id.with("mod-tick"));
 }
 
 /// A song row button's name, `msgid` in `locale`, looked up once per
@@ -2459,24 +2476,25 @@ fn row_button_name(locale: Locale, msgid: &'static str) -> std::rc::Rc<str> {
 
 /// Whether the Like button `id` hides: off hover, unliked and without
 /// the focus.
-fn heart_hidden(ui: &Ui, look: &RowLook, saved: Option<bool>, id: egui::Id) -> bool {
-    !look.hovered && saved != Some(true) && !ui.memory(|memory| memory.has_focus(id))
+fn heart_hidden(ui: &Ui, look: &RowLook, marked: bool, id: egui::Id) -> bool {
+    !look.hovered && !marked && !ui.memory(|memory| memory.has_focus(id))
 }
 
 /// The Like button's icon, colour, hover colour and name.
-fn heart_look(app: &App, saved: Option<bool>) -> (Icon, Color32, Color32, std::rc::Rc<str>) {
+///
+/// Mod: Spotify's round plus and tick in place of the heart.
+fn heart_look(app: &App, marked: bool) -> (Icon, Color32, Color32, std::rc::Rc<str>) {
     let palette = app.palette;
-    // A liked heart stays green under the pointer.
-    if saved == Some(true) {
+    if marked {
         (
-            Icon::HeartFilled,
+            Icon::CircleCheck,
             palette.accent,
             palette.accent_hover,
-            row_button_name(app.locale, "Remove from Liked Songs"),
+            row_button_name(app.locale, "Add to playlist"),
         )
     } else {
         (
-            Icon::Heart,
+            Icon::CirclePlus,
             palette.secondary,
             palette.text,
             row_button_name(app.locale, "Save to Liked Songs"),

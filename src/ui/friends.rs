@@ -233,7 +233,14 @@ fn row(
             egui::Sides::new().shrink_left().show(
                 ui,
                 |ui| {
-                    theme::text(ui, &friend.user_name, theme::semibold(13.5), palette.text);
+                    // Mod: the name opens the friend's profile.
+                    let name =
+                        theme::link(ui, &friend.user_name, theme::semibold(13.5), palette.text);
+                    if name.clicked()
+                        && let Some(id) = crate::mod_profile::user_of(&friend.user_uri)
+                    {
+                        action = Some(Action::Open(crate::model::Page::User(id.to_string())));
+                    }
                 },
                 |ui| {
                     if friend.playing {

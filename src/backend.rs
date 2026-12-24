@@ -1176,7 +1176,7 @@ pub enum Event {
     /// Mod: the answer to [`Command::Profile`].
     Profile {
         id: String,
-        result: Result<crate::mod_profile::Profile, String>,
+        result: Result<crate::mod_profile::Profile, crate::mod_profile::Why>,
     },
     /// Mod: the answer to [`Command::PlaylistSongs`].
     PlaylistSongs {
@@ -3831,6 +3831,7 @@ impl Worker {
         self.session.send_modify(|generation| *generation += 1);
         // Friends' names belong to the account that read them.
         self.friend_names = Arc::default();
+        crate::mod_profile::forget_names();
         self.connect = Arc::default();
         self.authorization_attempt += 1;
         if let Err(error) = self.credentials.revoke_spotify() {
@@ -5193,25 +5194,22 @@ impl Worker {
         let events = self.events.clone();
         let waker = self.waker.clone();
         let engine = self.engine.clone();
+        let mut cancelled = self.session.subscribe();
         tokio::spawn(async move {
-            let result = match engine {
-                Some(engine) => match tokio::time::timeout(
-                    Duration::from_secs(20),
-                    crate::mod_profile::read(engine.session(), &id),
-                )
-                .await
-                {
-                    Ok(Ok(profile)) => Ok(profile),
-                    Ok(Err(error)) => {
-                        log::warn!("profile {id}: {error:#}");
-                        Err("No se ha podido cargar el perfil.".to_string())
-                    }
-                    Err(_) => Err("Spotify tarda en dar el perfil.".to_string()),
-                },
-                None => Err("Activa la reproducción en este ordenador para ver perfiles.".into()),
+            let show = |result| {
+                let id = id.clone();
+                let _ = events.send(Event::Profile { id, result });
+                waker.wake();
             };
-            let _ = events.send(Event::Profile { id, result });
-            waker.wake();
+            let Some(engine) = engine else {
+                show(Err(crate::mod_profile::Why::Other));
+                return;
+            };
+            tokio::select! {
+                biased;
+                _ = cancelled.changed() => {}
+                () = crate::mod_profile::read(engine.session(), &id, show) => {}
+            }
         });
     }
 

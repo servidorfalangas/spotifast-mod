@@ -29,8 +29,9 @@ el mod.
   que la playlist no tiene.
 - **Varias canciones a la vez:** con Ctrl y Shift, también en las populares de un
   artista, el buscador e Inicio.
-- **Perfiles:** el tuyo y el de tus amigos, con sus playlists públicas, sus
-  artistas recientes y a quién siguen.
+- **Perfiles** como los de Spotify: el de tus amigos, con sus playlists públicas,
+  sus artistas recientes, sus seguidores y a quién siguen, y el tuyo, con lo que
+  más escuchas este mes.
 - **Estadísticas:** lo que escuchas, con tu historial de Spotify o tu cuenta de
   [stats.fm](https://stats.fm).
 - **Temporizador de apagado:** por minutos o al acabar la canción.
@@ -52,7 +53,9 @@ a la anterior. Y si no arranca de ninguna forma,
 
 Todo se queda en tu ordenador: el mod solo habla con Spotify, con GitHub para
 las actualizaciones y con stats.fm si conectas tu cuenta. Para el tic verde
-guarda qué canciones hay en tus playlists, en `mod-playlist-songs.json`. Lo demás
+guarda qué canciones hay en tus playlists, en `mod-playlist-songs.json`, y para
+no pedírselos a Spotify cada vez, el nombre y la foto de tus amigos y de los
+dueños de playlists, en `mod-names.json`, que se borra al cerrar sesión. Lo demás
 es como en Spotifast: [privacidad](https://spotifast.rocks/privacy/).
 
 ## Cómo está hecho

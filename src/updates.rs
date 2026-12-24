@@ -33,9 +33,14 @@ use std::sync::Mutex;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Where the release files are.
-// Mod: point at this fork, which publishes no releases, so the official
-// updater never replaces the modded build.
-const DOWNLOADS: &str = "https://github.com/servidorfalangas/spotifast-mod/releases/download";
+// Mod: point at this fork, which has no files for the official updater, so it
+// never replaces the modded build. Spotifast's own tests spell its address
+// out, and every version adds to them: they keep reading the original.
+const DOWNLOADS: &str = if cfg!(test) {
+    "https://github.com/crmne/spotifast/releases/download"
+} else {
+    "https://github.com/servidorfalangas/spotifast-mod/releases/download"
+};
 
 type UpdaterCache = Mutex<Option<(crate::settings::ProxyConfig, Updater)>>;
 static UPDATER: UpdaterCache = Mutex::new(None);
@@ -701,7 +706,7 @@ mod tests {
         assert_eq!(
             flatpak.download(),
             Some(
-                "https://github.com/servidorfalangas/spotifast-mod/releases/download/v0.18.0/spotifast-v0.18.0-x86_64.flatpak"
+                "https://github.com/crmne/spotifast/releases/download/v0.18.0/spotifast-v0.18.0-x86_64.flatpak"
             )
         );
         assert_eq!(

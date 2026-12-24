@@ -1566,38 +1566,42 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 }
                 app.open(Page::Stats);
             }
-            // Mod: the listener's own profile, with people on it.
-            "profile" => {
+            // Mod: the listener's own profile, a friend's, and one on its way.
+            "profile" | "profile-friend" | "profile-loading" => {
                 use crate::mod_profile::{Entry, Profile};
-                let entry = |uri: String, name: &str| Entry {
-                    uri,
-                    name: name.into(),
-                    ..Default::default()
+                let list = |kind: &str, names: &[&str]| -> Vec<Entry> {
+                    let entry = |name: &&str| Entry {
+                        uri: format!("spotify:{kind}:{name}"),
+                        name: (*name).into(),
+                        ..Default::default()
+                    };
+                    names.iter().map(entry).collect()
                 };
-                let people = |names: &[&str]| {
-                    let people = names.iter();
-                    Some(people.map(|name| entry(format!("spotify:user:{name}"), name)).collect())
-                };
-                let id = app.user_id().unwrap_or("me").to_string();
+                let people = [
+                    "Brais", "Iria", "Xoel", "Antía", "Martiño", "Uxía", "Roi", "Sabela", "Noa",
+                ];
+                let artists = ["Bonobo", "Khruangbin", "Nils Frahm"];
+                let me = app.user_id().unwrap_or("me").to_string();
+                let own = surface == "profile";
+                let id = if own { me } else { "brais".into() };
                 let profile = Profile {
-                    name: "falangas".into(),
+                    name: if own { "falangas" } else { "Brais" }.into(),
                     followers: Some(48),
-                    following: Some(3),
+                    following: Some(9),
                     playlist_count: Some(4),
-                    artists: ["Bonobo", "Khruangbin", "Nils Frahm"]
-                        .iter()
-                        .map(|name| entry(format!("spotify:artist:{name}"), name))
-                        .collect(),
-                    playlists: ["Gym", "Coche", "Madrugada", "Fiesta"]
-                        .iter()
-                        .map(|name| entry(format!("spotify:playlist:{name}"), name))
-                        .collect(),
-                    follows: people(&["Brais", "Iria", "Xoel"]),
-                    followed_by: people(&["Brais", "Iria"]),
+                    artists: list("artist", &artists),
+                    playlists: list("playlist", &["Gym", "Coche", "Madrugada", "Fiesta"]),
+                    follows: Some(list("user", &people)),
+                    followed_by: Some(list("user", &people[..2])),
                     ..Default::default()
                 };
-                app.profiles
-                    .insert(id.clone(), Loadable::Loaded(std::sync::Arc::new(profile)));
+                if surface == "profile-loading" {
+                    app.profiles.insert(id.clone(), Loadable::Loading);
+                } else {
+                    app.profiles
+                        .insert(id.clone(), Loadable::Loaded(std::sync::Arc::new(profile)));
+                }
+                app.stats_artists[0] = app.home.top_artists.clone();
                 app.open(Page::User(id));
             }
             // The page with an account of stats.fm.
@@ -6311,7 +6315,7 @@ mod tests {
                 .collect();
             rows.sort_by(|a, b| a.y.total_cmp(&b.y));
             assert!(rows.len() >= 5, "{page:?}: {rows:?}");
-            let mut click = |app: &mut App, row: usize, modifiers| {
+            let click = |app: &mut App, row: usize, modifiers| {
                 let pos = rows[row * step];
                 draw(app, pointer_click(pos, egui::PointerButton::Primary), modifiers);
                 // Apart, so two clicks are not a double click.

@@ -320,6 +320,8 @@ fn page_tint(app: &mut App) -> Option<Color32> {
             .and_then(|show| pick_image(&show.images, 64))
             .map(str::to_string),
         Page::Radio(seed) => pick_image(&app.radio_images(seed), 64).map(str::to_string),
+        // Mod: a profile takes its colour from the photo.
+        Page::User(id) => mod_profile::photo(app, id),
         Page::LikedSongs => {
             return app
                 .settings

@@ -1194,13 +1194,25 @@ pub struct UserProfile {
 /// The profile behind a user id, from the view Spotify's own clients read;
 /// `None` when nothing answers.
 pub async fn user_profile(session: &Session, user_id: &str) -> Option<UserProfile> {
+    // Mod: kept between runs and asked for in turns, as Spotify allows few.
+    let turn = match crate::mod_profile::name_turn(user_id).await {
+        Ok(turn) => turn,
+        Err(known) => {
+            return known.map(|known| UserProfile {
+                name: known.name,
+                image_url: known.image,
+            });
+        }
+    };
     let bytes = session
         .spclient()
         .get_user_profile(user_id, Some(0), Some(0))
         .await
         .ok()?;
     let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    Some(profile_from_json(&json))
+    let profile = profile_from_json(&json);
+    turn.done(profile.name.clone(), profile.image_url.clone());
+    Some(profile)
 }
 
 /// Reads the name and avatar out of a profile view answer.

@@ -3278,11 +3278,19 @@ impl App {
                     Err(error) => log::warn!("rootlist unavailable: {error}"),
                 },
                 Event::Profile { id, result } => {
+                    use crate::mod_profile::Why;
                     // Not one asked for before signing out.
                     if let Some(held) = self.profiles.get_mut(&id) {
                         *held = match result {
                             Ok(profile) => Loadable::Loaded(std::sync::Arc::new(profile)),
-                            Err(error) => Loadable::Failed(error),
+                            Err(Why::Limited) => Loadable::Failed(
+                                "Spotify no deja pedir más perfiles por ahora. Prueba en un par de minutos.".into(),
+                            ),
+                            Err(Why::Other) => {
+                                Loadable::Failed("No se ha podido cargar el perfil.".into())
+                            }
+                            // Asked for again if it is opened again.
+                            Err(Why::Left) => Loadable::NotLoaded,
                         };
                     }
                 }
@@ -4907,10 +4915,27 @@ impl App {
     /// Mod: asks for a profile unless it is here or on its way.
     pub fn load_profile(&mut self, id: &str) {
         // It comes over the playback session, which takes a moment to start.
-        if self.network_reachable && self.local_ready && !self.profiles.contains_key(id) {
+        let new = matches!(self.profiles.get(id), None | Some(Loadable::NotLoaded));
+        if self.network_reachable && self.local_ready && new {
             self.profiles.insert(id.to_string(), Loadable::Loading);
             self.backend.send(Command::Profile(id.to_string()));
         }
+    }
+
+    /// Mod: the name and photo of a person, from wherever they were seen, to
+    /// show while their profile comes.
+    pub fn person(&self, id: &str) -> (Option<String>, Option<String>) {
+        if let Some(Loadable::Loaded(profile)) = self.profiles.get(id) {
+            return (Some(profile.name.clone()), profile.image.clone());
+        }
+        let friend = self.friends.get().into_iter().flatten().find(|friend| {
+            crate::mod_profile::user_of(&friend.user_uri) == Some(id) && friend.user_name != id
+        });
+        if let Some(friend) = friend {
+            return (Some(friend.user_name.clone()), friend.image_url.clone());
+        }
+        let known = crate::mod_profile::known(id).unwrap_or_default();
+        (known.name, known.image)
     }
 
     /// Mod: whether the song has the green tick: it is liked, or in a
@@ -26393,6 +26418,41 @@ mod tests {
             app.local_playlist_duplicates("mix", &[a, b]),
             Some(vec!["spotify:track:a".to_string()])
         );
+    }
+
+    /// Mod: a profile left on its way is asked for again when it is opened
+    /// again, and one that failed waits for Retry.
+    #[test]
+    fn a_profile_left_on_its_way_is_asked_for_again() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.local_ready = true;
+        app.load_profile("ana");
+        assert!(app.profiles["ana"].is_loading());
+        app.profiles.insert("ana".into(), Loadable::NotLoaded);
+        app.load_profile("ana");
+        assert!(app.profiles["ana"].is_loading());
+        app.profiles.insert("ana".into(), Loadable::Failed("no".into()));
+        app.load_profile("ana");
+        assert!(matches!(app.profiles["ana"], Loadable::Failed(_)));
+        // What the Listening activity knows shows meanwhile.
+        app.friends = Loadable::Loaded(vec![crate::session_reads::FriendActivity {
+            user_uri: "spotify:user:ana".into(),
+            user_name: "Ana".into(),
+            image_url: Some("https://i.scdn.co/image/a".into()),
+            timestamp_ms: 0,
+            playing: false,
+            track_uri: String::new(),
+            track_name: String::new(),
+            artist_uri: None,
+            artist_name: String::new(),
+            album_uri: None,
+            cover_url: None,
+            context_uri: None,
+            context_name: None,
+        }]);
+        assert_eq!(app.person("ana").0.as_deref(), Some("Ana"));
+        assert_eq!(app.person("iria"), (None, None));
     }
 
     /// Mod: a song in a playlist has the tick without being liked, and one

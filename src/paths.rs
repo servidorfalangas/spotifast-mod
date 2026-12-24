@@ -160,6 +160,11 @@ impl AppDirs {
         self.state.join("mod-last-user.json")
     }
 
+    /// Mod: the names and photos of the people seen.
+    pub fn mod_names_file(&self) -> PathBuf {
+        self.state.join("mod-names.json")
+    }
+
     /// Mod: which songs each playlist holds.
     pub fn mod_index_file(&self) -> PathBuf {
         self.state.join("mod-playlist-songs.json")

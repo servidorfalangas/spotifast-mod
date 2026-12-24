@@ -498,6 +498,7 @@ pub(crate) fn run() -> eframe::Result<()> {
         if settings.check_for_updates {
             spotifast::mod_update::check(false, settings.update_automatically);
         }
+        spotifast::mod_profile::open_names(dirs.mod_names_file());
         Some(start)
     } else {
         None

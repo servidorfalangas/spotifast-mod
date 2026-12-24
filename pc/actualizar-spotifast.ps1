@@ -1,6 +1,7 @@
 ﻿# Actualiza Spotifast (version mod) desde github.com/servidorfalangas/spotifast-mod
 # Lo lanza "Buscar actualizacion ahora.bat". No hace falta usarlo: Spotifast
-# busca version nueva cada vez que se abre.
+# busca version nueva cada vez que se abre, y en Ajustes hay un boton. Sirve
+# para cuando ni siquiera arranca.
 # Si Spotifast esta abierto, el cambio se aplica la proxima vez que lo abras.
 
 $ErrorActionPreference = 'Stop'
@@ -11,6 +12,7 @@ $AppDir    = Join-Path $env:LOCALAPPDATA 'Programs\Spotifast'
 $Exe       = Join-Path $AppDir 'spotifast.exe'
 $NewExe    = Join-Path $AppDir 'spotifast.new.exe'
 $OldExe    = Join-Path $AppDir 'spotifast.old.exe'
+$PrevExe   = Join-Path $AppDir 'spotifast.prev.exe'
 $Version   = Join-Path $AppDir 'mod-version.txt'
 $Log       = Join-Path $PSScriptRoot 'actualizar-spotifast.log'
 
@@ -56,15 +58,15 @@ try {
 
     # Windows deja renombrar un .exe aunque este abierto: asi se puede
     # actualizar con Spotifast sonando. La version nueva se usa al reabrirlo.
-    Rename-Item -Path $Exe -NewName 'spotifast.old.exe' -Force
+    # La que habia se queda como spotifast.prev.exe, para poder volver a ella.
+    Move-Item -Path $Exe -Destination $PrevExe -Force
     try {
         Rename-Item -Path $NewExe -NewName 'spotifast.exe' -Force
     } catch {
-        Rename-Item -Path $OldExe -NewName 'spotifast.exe' -Force
+        Rename-Item -Path $PrevExe -NewName 'spotifast.exe' -Force
         throw
     }
     Set-Content -Path $Version -Value $tag -Encoding ASCII
-    Remove-Item $OldExe -Force -ErrorAction SilentlyContinue
     Write-Log "Actualizado a $tag. Si Spotifast estaba abierto, se aplica al reabrirlo (Ctrl+Q y abrir)."
 } catch {
     Write-Log "ERROR: $($_.Exception.Message)"

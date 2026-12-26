@@ -10,26 +10,10 @@ use crate::app::App;
 use crate::mod_stats::{
     Always, Bar, Row, Span, Summary, day_name, local_day, local_hour, long_day_name, weekday,
 };
-use crate::model::{Action, Loadable, Page, Sleep};
+use crate::model::{Action, Loadable, Page};
 use crate::theme::{self, Icon, Palette};
 
 use super::widgets;
-
-fn heading(app: &mut App, ui: &mut egui::Ui, title: &str) {
-    let palette = app.palette;
-    egui::Sides::new().shrink_left().show(
-        ui,
-        |ui| theme::text(ui, title, theme::bold(20.0), palette.text),
-        |ui| {
-            if theme::icon_button(ui, Icon::X, 18.0, palette.secondary, palette.text, "Cerrar")
-                .clicked()
-            {
-                app.actions.push(Action::CloseDialog);
-            }
-        },
-    );
-    ui.add_space(12.0);
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Tab {
@@ -282,13 +266,21 @@ fn tab_row(ui: &mut egui::Ui, palette: &Palette, tabs: &[(Tab, &str)], current: 
         ui.spacing_mut().item_spacing = vec2(22.0, 4.0);
         for (tab, label) in tabs {
             let chosen = tab == current;
-            let color = if chosen { palette.text } else { palette.secondary };
+            let color = if chosen {
+                palette.text
+            } else {
+                palette.secondary
+            };
             let galley =
                 ui.painter()
                     .layout_no_wrap((*label).to_string(), theme::semibold(15.0), color);
             let (rect, response) =
                 ui.allocate_exact_size(vec2(galley.size().x, 34.0), Sense::click());
-            let color = if response.hovered() { palette.text } else { color };
+            let color = if response.hovered() {
+                palette.text
+            } else {
+                color
+            };
             ui.painter().galley_with_override_text_color(
                 pos2(rect.left(), rect.center().y - galley.size().y / 2.0),
                 galley,
@@ -302,9 +294,8 @@ fn tab_row(ui: &mut egui::Ui, palette: &Palette, tabs: &[(Tab, &str)], current: 
                 );
             }
             theme::focus_ring(ui, &response);
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::Tab, true, chosen, *label)
-            });
+            response
+                .widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, chosen, *label));
             if response
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
@@ -321,10 +312,7 @@ fn faces(app: &App, summary: &mut Summary) {
     let mut artists: HashMap<&str, (&str, Option<&str>)> = HashMap::new();
     for held in &app.stats_artists {
         for artist in held.get().into_iter().flatten() {
-            artists.insert(
-                &artist.name,
-                (&artist.id, pick_image(&artist.images, 160)),
-            );
+            artists.insert(&artist.name, (&artist.id, pick_image(&artist.images, 160)));
         }
     }
     let mut songs: HashMap<(&str, &str), &str> = HashMap::new();
@@ -379,25 +367,22 @@ fn tracks(app: &App, index: usize) -> &Loadable<Vec<crate::api::models::Track>> 
 }
 
 fn spotify_songs(app: &App, span: Span) -> Option<Result<Vec<Row>, ()>> {
-    spotify_rows(
-        tracks(app, span.period().index()),
-        |track| Row {
-            name: track.name.clone(),
-            detail: track
-                .artists
-                .iter()
-                .map(|artist| artist.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", "),
-            image: track
-                .album
-                .as_ref()
-                .and_then(|album| pick_image(&album.images, 160))
-                .map(str::to_string),
-            target: Some(track.uri.clone()),
-            ..Row::default()
-        },
-    )
+    spotify_rows(tracks(app, span.period().index()), |track| Row {
+        name: track.name.clone(),
+        detail: track
+            .artists
+            .iter()
+            .map(|artist| artist.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+        image: track
+            .album
+            .as_ref()
+            .and_then(|album| pick_image(&album.images, 160))
+            .map(str::to_string),
+        target: Some(track.uri.clone()),
+        ..Row::default()
+    })
 }
 
 fn spotify_artists(app: &App, span: Span) -> Option<Result<Vec<Row>, ()>> {
@@ -635,14 +620,10 @@ fn figures(ui: &mut egui::Ui, palette: &Palette, span: Span, summary: &Summary) 
         } else {
             (24.0, palette.text)
         };
-        let value = ui
-            .painter()
-            .layout_no_wrap(value, theme::bold(size), color);
-        let label = ui.painter().layout_no_wrap(
-            label.to_string(),
-            theme::regular(13.5),
-            palette.secondary,
-        );
+        let value = ui.painter().layout_no_wrap(value, theme::bold(size), color);
+        let label =
+            ui.painter()
+                .layout_no_wrap(label.to_string(), theme::regular(13.5), palette.secondary);
         let width = value.size().x.max(label.size().x);
         if at.x > 0.0 && at.x + width > room {
             at = pos2(0.0, at.y + 76.0);
@@ -1009,7 +990,10 @@ fn time_of_day(hours: &[u32; 24]) -> String {
         (sum(0..6), "de madrugada"),
     ];
     let whole = hours.iter().sum::<u32>().max(1);
-    let most = parts.iter().max_by_key(|(plays, _)| *plays).unwrap_or(&parts[0]);
+    let most = parts
+        .iter()
+        .max_by_key(|(plays, _)| *plays)
+        .unwrap_or(&parts[0]);
     format!(
         "Sobre todo {}: el {} % de lo que escuchas.",
         most.1,
@@ -1017,13 +1001,7 @@ fn time_of_day(hours: &[u32; 24]) -> String {
     )
 }
 
-fn facts(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    span: Span,
-    summary: &Summary,
-    always: &Always,
-) {
+fn facts(ui: &mut egui::Ui, palette: &Palette, span: Span, summary: &Summary, always: &Always) {
     let mut lines: Vec<(String, String)> = Vec::new();
     if let Some((day, minutes)) = summary.best_day.filter(|(_, minutes)| *minutes > 0) {
         lines.push((
@@ -1078,7 +1056,10 @@ fn facts(
             if always.streak == always.best_streak {
                 format!("{}, y es tu récord", always.streak)
             } else {
-                format!("{} ahora; tu récord son {}", always.streak, always.best_streak)
+                format!(
+                    "{} ahora; tu récord son {}",
+                    always.streak, always.best_streak
+                )
             },
         ));
     }
@@ -1139,7 +1120,10 @@ fn calendar(ui: &mut egui::Ui, palette: &Palette, always: &Always) {
     let most = always.calendar.iter().copied().max().unwrap_or(0).max(1) as f32;
     let start = always.today - always.calendar.len() as i64 + 1;
     let over = response.hover_pos().and_then(|at| {
-        let (x, y) = ((at.x - rect.left() - left) / step, (at.y - rect.top()) / step);
+        let (x, y) = (
+            (at.x - rect.left() - left) / step,
+            (at.y - rect.top()) / step,
+        );
         (x >= 0.0 && (0.0..7.0).contains(&y)).then_some(((x as usize) + skip) * 7 + y as usize)
     });
     let painter = ui.painter();
@@ -1184,7 +1168,11 @@ fn calendar(ui: &mut egui::Ui, palette: &Palette, always: &Always) {
             } else {
                 length(*minutes)
             };
-            format!("{} {}: {much}", capital(WEEKDAYS[weekday(day)]), day_name(day))
+            format!(
+                "{} {}: {much}",
+                capital(WEEKDAYS[weekday(day)]),
+                day_name(day)
+            )
         })
         .unwrap_or_else(|| "Cada cuadro es un día. Cuanto más color, más música.".to_string());
     painter.text(
@@ -1201,7 +1189,12 @@ fn sources(app: &mut App, ui: &mut egui::Ui, span: Span) {
     let palette = app.palette;
     ui.separator();
     ui.add_space(14.0);
-    theme::text(ui, "De dónde salen los números", theme::bold(16.0), palette.text);
+    theme::text(
+        ui,
+        "De dónde salen los números",
+        theme::bold(16.0),
+        palette.text,
+    );
     ui.add_space(4.0);
     if let Some(account) = app.stats.fm.account().cloned() {
         note(
@@ -1221,8 +1214,14 @@ fn sources(app: &mut App, ui: &mut egui::Ui, span: Span) {
             } else if theme::soft_button(ui, &palette, None, "Mirar otra vez", false).clicked() {
                 app.stats.fm.refresh();
             }
-            if theme::soft_button(ui, &palette, Some(Icon::ExternalLink), "Abrir stats.fm", false)
-                .clicked()
+            if theme::soft_button(
+                ui,
+                &palette,
+                Some(Icon::ExternalLink),
+                "Abrir stats.fm",
+                false,
+            )
+            .clicked()
                 && let Ok(mut address) = reqwest::Url::parse("https://stats.fm")
             {
                 if let Ok(mut parts) = address.path_segments_mut() {
@@ -1237,7 +1236,11 @@ fn sources(app: &mut App, ui: &mut egui::Ui, span: Span) {
         return;
     }
     if !app.stats.fm.is_offered() {
-        note(ui, &palette, "También pueden salir de tu cuenta de stats.fm:");
+        note(
+            ui,
+            &palette,
+            "También pueden salir de tu cuenta de stats.fm:",
+        );
         ui.add_space(8.0);
         stats_fm_form(app, ui, false);
         ui.add_space(18.0);
@@ -1428,7 +1431,13 @@ fn ranking(app: &mut App, ui: &mut egui::Ui, rows: &[Row], of: Of, count: usize)
             egui::WidgetInfo::labeled(
                 egui::Role::Button,
                 true,
-                format!("{}. {} {} {}", index + 1, row.name, row.detail, times(row.plays)),
+                format!(
+                    "{}. {} {} {}",
+                    index + 1,
+                    row.name,
+                    row.detail,
+                    times(row.plays)
+                ),
             )
         });
         theme::focus_ring(ui, &response);
@@ -1503,47 +1512,5 @@ fn hours(ui: &mut egui::Ui, palette: &Palette, hours: &[u32; 24]) {
             theme::semibold(12.5),
             palette.text,
         );
-    }
-}
-
-pub fn sleep_dialog(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
-    heading(app, ui, "Temporizador de apagado");
-    let state = match &app.sleep {
-        Some(Sleep::At(at)) => format!(
-            "La música se parará en {} min.",
-            at.saturating_duration_since(std::time::Instant::now())
-                .as_secs()
-                .div_ceil(60)
-        ),
-        Some(Sleep::AfterSong(_)) => "La música se parará al acabar esta canción.".to_string(),
-        None => "¿Cuándo quieres que se pare la música?".to_string(),
-    };
-    theme::text(ui, state, theme::regular(14.0), palette.secondary);
-    ui.add_space(14.0);
-    let mut chosen = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        for minutes in [5u64, 15, 30, 45, 60, 90] {
-            let label = format!("{minutes} min");
-            if theme::soft_button(ui, &palette, None, &label, false).clicked() {
-                let at = std::time::Instant::now() + std::time::Duration::from_secs(minutes * 60);
-                chosen = Some(Some(Sleep::At(at)));
-            }
-        }
-        if let Some(now) = app.now_playing()
-            && theme::soft_button(ui, &palette, None, "Al acabar la canción", false).clicked()
-        {
-            chosen = Some(Some(Sleep::AfterSong(now.uri)));
-        }
-    });
-    if app.sleep.is_some() {
-        ui.add_space(14.0);
-        if theme::pill_button(ui, &palette, "Quitar temporizador", false).clicked() {
-            chosen = Some(None);
-        }
-    }
-    if let Some(sleep) = chosen {
-        app.actions.push(Action::SetSleep(sleep));
     }
 }

@@ -25,8 +25,6 @@ el mod.
   artista, los créditos y la siguiente canción.
 - **Tic verde:** sale en las canciones que te gustan o que ya están en una
   playlist tuya. Al pulsarlo ves en cuáles y puedes cambiarlo.
-- **Repetidas:** al añadir un álbum o varias canciones, puedes añadir solo las
-  que la playlist no tiene.
 - **Varias canciones a la vez:** con Ctrl y Shift, también en las populares de un
   artista, el buscador e Inicio.
 - **Perfiles** como los de Spotify: el de tus amigos, con sus playlists públicas,
@@ -34,7 +32,7 @@ el mod.
   más escuchas este mes.
 - **Estadísticas:** lo que escuchas, con tu historial de Spotify o tu cuenta de
   [stats.fm](https://stats.fm).
-- **Temporizador de apagado:** por minutos o al acabar la canción.
+- **Temporizador de apagado** a mano, con un botón en la barra del reproductor.
 
 ## Actualizaciones
 
@@ -75,7 +73,7 @@ qué archivos. Para verlo en tu ordenador:
 
 ```sh
 git clone https://github.com/crmne/spotifast ../spotifast
-tools/mod-aplicar.sh ../spotifast v0.18.0
+tools/mod-aplicar.sh ../spotifast v0.19.0
 ```
 
 Para ver la interfaz sin cuenta de Spotify:

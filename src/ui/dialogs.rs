@@ -15,6 +15,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         cover_art(app, ctx, url, shown.as_deref(), title);
         return;
     }
+    // The palette draws its own modal, in `super::palette`. An ordinary
+    // dialog's frame here would put a second dimmed backdrop and an empty
+    // panel underneath it.
+    if matches!(dialog, Dialog::Palette) {
+        return;
+    }
     let palette = app.palette;
     let locale = app.locale;
     // fastframe-ui's dialog: the look's surface, scrim, Escape and
@@ -53,6 +59,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             match dialog {
                 // Drawn by cover_art above.
                 Dialog::CoverArt { .. } => {}
+                // Unreachable: returned early above. `super::palette` draws it.
+                Dialog::Palette => {}
                 Dialog::PersonalAppIntro => {
                     theme::text(ui, gettext(locale, "Register Spotifast with Spotify"), theme::bold(20.0), palette.text);
                     ui.add_space(12.0);
@@ -125,6 +133,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     items,
                     position,
                     duplicate_uris,
+                    duplicate_check_complete,
                 } => {
                     let multiple = items.len() > 1;
                     theme::text(
@@ -138,15 +147,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         palette.text,
                     );
                     ui.add_space(8.0);
-                    // Mod: with some new and some not, the new ones can go
-                    // in alone.
-                    let new = not_held(&items, &duplicate_uris);
-                    let some_new = !new.is_empty();
-                    let body = if some_new {
-                        some_held_message(&playlist_name, items.len(), new.len())
-                    } else {
-                        duplicate_message(locale, &playlist_name, &items, &duplicate_uris)
-                    };
+                    let body = duplicate_message(locale, &playlist_name, &items, &duplicate_uris);
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(body)
@@ -156,28 +157,27 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         .wrap(),
                     );
                     ui.add_space(20.0);
-                    buttons(ui, |ui| {
-                        if some_new
-                            && theme::pill_button(ui, &palette, "Añadir solo las nuevas", true).clicked()
-                        {
-                            app.actions.push(Action::ConfirmAddToPlaylist {
-                                playlist_id: playlist_id.clone(),
-                                playlist_name: playlist_name.clone(),
-                                items: new.clone(),
-                                position,
-                            });
-                        }
-                        let all = if some_new {
-                            "Añadir todas".into()
-                        } else {
-                            gettext(locale, "Add anyway")
-                        };
-                        if theme::pill_button(ui, &palette, &all, !some_new).clicked() {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                        Layout::right_to_left(Align::Center).with_main_wrap(true),
+                        |ui| {
+                        if theme::pill_button(ui, &palette, &gettext(locale, "Add anyway"), true).clicked() {
                             app.actions.push(Action::ConfirmAddToPlaylist {
                                 playlist_id: playlist_id.clone(),
                                 playlist_name: playlist_name.clone(),
                                 items: items.clone(),
                                 position,
+                            });
+                        }
+                        if ui.add_enabled_ui(duplicate_check_complete, |ui| {
+                            theme::pill_button(ui, &palette, &gettext(locale, "Skip duplicates"), false)
+                        }).inner.clicked() {
+                            app.actions.push(Action::SkipPlaylistDuplicates {
+                                playlist_id: playlist_id.clone(),
+                                playlist_name: playlist_name.clone(),
+                                items: items.clone(),
+                                position,
+                                duplicate_uris: duplicate_uris.clone(),
                             });
                         }
                         if theme::pill_button(ui, &palette, &gettext(locale, "Cancel"), false).clicked() {
@@ -187,7 +187,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::Credits { uri, title } => credits(app, ui, &uri, &title),
                 Dialog::ArtistAbout { id } => artist_about(app, ui, &id),
-                Dialog::SleepTimer => super::mod_stats::sleep_dialog(app, ui),
                 Dialog::Shortcuts => {
                     theme::text(ui, gettext(locale, "Keyboard shortcuts"), theme::bold(20.0), palette.text);
                     ui.add_space(12.0);
@@ -275,31 +274,6 @@ fn buttons(ui: &mut egui::Ui, add_buttons: impl FnOnce(&mut egui::Ui)) {
         Layout::right_to_left(Align::Center),
         add_buttons,
     );
-}
-
-/// Mod: the songs the playlist does not hold yet, each once.
-fn not_held(
-    items: &[crate::api::models::PlayableItem],
-    duplicate_uris: &[String],
-) -> Vec<crate::api::models::PlayableItem> {
-    let mut seen: std::collections::HashSet<&str> =
-        duplicate_uris.iter().map(String::as_str).collect();
-    items
-        .iter()
-        .filter(|item| seen.insert(item.uri()))
-        .cloned()
-        .collect()
-}
-
-fn some_held_message(playlist_name: &str, all: usize, new: usize) -> String {
-    let held = all - new;
-    let are = if held == 1 { "ya está" } else { "ya están" };
-    let rest = if new == 1 {
-        "Falta 1.".to_string()
-    } else {
-        format!("Faltan {new}.")
-    };
-    format!("{held} de las {all} canciones {are} en “{playlist_name}”. {rest}")
 }
 
 fn duplicate_message(
@@ -1198,29 +1172,4 @@ fn artist_about(app: &mut App, ui: &mut egui::Ui, id: &str) {
             }
             ui.add_space(4.0);
         });
-}
-
-#[cfg(test)]
-mod mod_tests {
-    use super::*;
-    use crate::api::models::{PlayableItem, Track};
-
-    #[test]
-    fn only_the_songs_not_held_are_new_and_each_once() {
-        let song = |id: &str| {
-            PlayableItem::Track(Track {
-                uri: format!("spotify:track:{id}"),
-                ..Track::default()
-            })
-        };
-        let items = [song("a"), song("b"), song("c"), song("b")];
-        let new = not_held(&items, &["spotify:track:a".into()]);
-        let uris: Vec<&str> = new.iter().map(PlayableItem::uri).collect();
-        assert_eq!(uris, ["spotify:track:b", "spotify:track:c"]);
-        assert!(not_held(&items[..1], &["spotify:track:a".into()]).is_empty());
-        assert_eq!(
-            some_held_message("Gym", 12, 9),
-            "3 de las 12 canciones ya están en “Gym”. Faltan 9."
-        );
-    }
 }

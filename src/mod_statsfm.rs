@@ -326,9 +326,14 @@ impl StatsFm {
             top_songs: count(&songs, 1_200),
             top_artists: count(&artists, 9_000),
             top_albums: Vec::new(),
-            genres: [("rap", 0.34), ("trap latino", 0.22), ("hyperpop", 0.14), ("indie", 0.08)]
-                .map(|(name, part)| (name.to_string(), part))
-                .to_vec(),
+            genres: [
+                ("rap", 0.34),
+                ("trap latino", 0.22),
+                ("hyperpop", 0.14),
+                ("indie", 0.08),
+            ]
+            .map(|(name, part)| (name.to_string(), part))
+            .to_vec(),
             decades: vec![(2020, 0.7), (2010, 0.25), (2000, 0.05)],
             fame: artists.iter().map(|row| (row.name.clone(), 61)).collect(),
         };
@@ -438,7 +443,10 @@ impl Site {
         let mut address =
             reqwest::Url::parse(&self.base).map_err(|_| other("Dirección de stats.fm rota."))?;
         if let Ok(mut parts) = address.path_segments_mut() {
-            parts.push("users").push(user).extend(path.split('/').filter(|part| !part.is_empty()));
+            parts
+                .push("users")
+                .push(user)
+                .extend(path.split('/').filter(|part| !part.is_empty()));
         }
         let answer = client
             .get(address)
@@ -454,7 +462,11 @@ impl Site {
         let mut answer: Value = answer
             .json()
             .map_err(|_| other("stats.fm ha contestado algo que no entiendo."))?;
-        let held = if answer.get("item").is_some() { "item" } else { "items" };
+        let held = if answer.get("item").is_some() {
+            "item"
+        } else {
+            "items"
+        };
         Ok(answer[held].take())
     }
 
@@ -534,20 +546,25 @@ impl Site {
             let genres = scope.spawn(|| get("top/genres", &limit(50)));
             let days = days.then(|| {
                 scope.spawn(|| {
-                    let query = [("range", "lifetime".to_string()), ("timeZone", zone.clone())];
+                    let query = [
+                        ("range", "lifetime".to_string()),
+                        ("timeZone", zone.clone()),
+                    ];
                     self.get(user, "streams/stats/per-day", &query)
                 })
             });
-            let read = |thread: std::thread::ScopedJoinHandle<'_, Result<Value, Refused>>| {
-                match thread.join() {
+            let read =
+                |thread: std::thread::ScopedJoinHandle<'_, Result<Value, Refused>>| match thread
+                    .join()
+                {
                     Ok(Ok(value)) => Ok(value),
                     Ok(Err(Refused::Closed)) => Err(
-                        "stats.fm no me deja ver esto. Mira que tu perfil siga en público.".to_string(),
+                        "stats.fm no me deja ver esto. Mira que tu perfil siga en público."
+                            .to_string(),
                     ),
                     Ok(Err(Refused::Other(error))) => Err(error),
                     Err(_) => Err("No he podido leer stats.fm.".to_string()),
-                }
-            };
+                };
             let stats = read(stats)?;
             let mut part = Part {
                 plays: count(&stats["count"]),
@@ -557,7 +574,10 @@ impl Site {
                 albums: count(&stats["cardinality"]["albums"]),
                 ..Part::default()
             };
-            let days = days.map(read).transpose()?.map(|days| read_days(&days["days"]));
+            let days = days
+                .map(read)
+                .transpose()?
+                .map(|days| read_days(&days["days"]));
             read_songs(&mut part, &read(songs)?);
             read_artists(&mut part, &read(artists)?);
             // The rest is not worth losing the page for.
@@ -642,7 +662,10 @@ fn read_artists(part: &mut Part, items: &Value) {
         let Some(row) = ranked(item, artist, &artist["image"]) else {
             continue;
         };
-        if let Some(fame) = artist["spotifyPopularity"].as_u64().filter(|fame| *fame > 0) {
+        if let Some(fame) = artist["spotifyPopularity"]
+            .as_u64()
+            .filter(|fame| *fame > 0)
+        {
             part.fame.push((row.name.clone(), fame as u32));
         }
         part.top_artists.push(row);
@@ -780,7 +803,13 @@ mod tests {
 
     #[test]
     fn a_user_is_a_name_or_the_profiles_address() {
-        for typed in ["nico", " @nico ", "https://stats.fm/nico", "stats.fm/user/nico?x=1", "https://stats.fm/nico/top"] {
+        for typed in [
+            "nico",
+            " @nico ",
+            "https://stats.fm/nico",
+            "stats.fm/user/nico?x=1",
+            "https://stats.fm/nico/top",
+        ] {
             assert_eq!(user_of(typed).as_deref(), Some("nico"), "{typed}");
         }
         for typed in ["", "  ", "https://stats.fm/", "dos palabras", "a/b"] {
@@ -791,7 +820,8 @@ mod tests {
     #[test]
     fn connects_reads_a_span_once_and_leaves() {
         let (base, asked) = site(answer);
-        let file = std::env::temp_dir().join(format!("statsfm-{:016x}.json", rand::random::<u64>()));
+        let file =
+            std::env::temp_dir().join(format!("statsfm-{:016x}.json", rand::random::<u64>()));
         let mut fm = StatsFm::load(file.clone());
         fm.site = base;
         let (proxy, ctx) = (crate::settings::ProxyConfig::Off, egui::Context::default());
@@ -803,13 +833,24 @@ mod tests {
         fm.typed = "cerrado".into();
         fm.connect(None, &proxy, &ctx);
         wait(&mut fm, |fm| !fm.is_connecting());
-        assert!(fm.connect_error.as_ref().unwrap().contains("escuchas, canciones"));
+        assert!(
+            fm.connect_error
+                .as_ref()
+                .unwrap()
+                .contains("escuchas, canciones")
+        );
         // Nothing typed: the Spotify account's name.
         fm.typed.clear();
         fm.connect(Some("mi cuenta"), &proxy, &ctx);
         wait(&mut fm, |fm| !fm.is_connecting());
         assert_eq!(fm.account().unwrap().id, "nico");
-        assert!(asked.lock().unwrap().iter().any(|path| path == "/api/v1/users/mi%20cuenta"));
+        assert!(
+            asked
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|path| path == "/api/v1/users/mi%20cuenta")
+        );
         assert_eq!(StatsFm::load(file.clone()).account(), fm.account());
 
         asked.lock().unwrap().clear();
@@ -824,11 +865,26 @@ mod tests {
         let today = crate::mod_stats::local_day(at.as_second());
         let (summary, always) = fm.summary(Span::Month, today).unwrap();
         assert!(summary.stats_fm);
-        assert_eq!((summary.plays, summary.minutes, summary.songs), (15, 73, 11));
+        assert_eq!(
+            (summary.plays, summary.minutes, summary.songs),
+            (15, 73, 11)
+        );
         assert_eq!((summary.hours[8], summary.hours[23]), (3, 6));
-        assert_eq!(summary.top_songs[0].target.as_deref(), Some("spotify:track:47cTxvgTIoDzalbverLNmh"));
-        assert_eq!((summary.top_songs[0].detail.as_str(), summary.top_songs[0].minutes), ("A, B", 836));
-        assert_eq!((summary.top_songs[1].plays, &summary.top_songs[1].target), (0, &None));
+        assert_eq!(
+            summary.top_songs[0].target.as_deref(),
+            Some("spotify:track:47cTxvgTIoDzalbverLNmh")
+        );
+        assert_eq!(
+            (
+                summary.top_songs[0].detail.as_str(),
+                summary.top_songs[0].minutes
+            ),
+            ("A, B", 836)
+        );
+        assert_eq!(
+            (summary.top_songs[1].plays, &summary.top_songs[1].target),
+            (0, &None)
+        );
         assert_eq!(summary.top_artists[0].image, None, "only over https");
         assert_eq!(summary.top_artists[0].target.as_deref(), Some("art"));
         assert_eq!(summary.decades, [(2000, 0.75), (1990, 0.25)]);

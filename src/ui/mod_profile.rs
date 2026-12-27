@@ -82,6 +82,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, id: &str, profile: Option<&Profile>)
             byline: profile.map(counts).unwrap_or_default(),
             byline_tooltip: None,
             avatar: None,
+            album_uri: None,
             round: true,
         },
     );
@@ -235,6 +236,7 @@ fn favourites(app: &mut App, ui: &mut egui::Ui) {
                 show_album: true,
                 added_at: None,
                 added_by: None,
+                added_by_id: None,
                 show_added_by: false,
                 show_plays: false,
                 compact: false,

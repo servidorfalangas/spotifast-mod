@@ -266,11 +266,11 @@ impl Stats {
             .first()
             .zip(self.imported.last())
             .map(|(first, last)| first.at..=last.at + 60);
-        self.imported.iter().chain(self.plays.iter().filter(move |play| {
-            reach
-                .as_ref()
-                .is_none_or(|reach| !reach.contains(&play.at))
-        }))
+        self.imported.iter().chain(
+            self.plays
+                .iter()
+                .filter(move |play| reach.as_ref().is_none_or(|reach| !reach.contains(&play.at))),
+        )
     }
 
     /// When the first play counted here was, in Unix seconds.
@@ -279,7 +279,11 @@ impl Stats {
     }
 
     fn import_file(&self) -> Option<PathBuf> {
-        Some(self.file.as_ref()?.with_file_name("mod-stats-spotify.jsonl"))
+        Some(
+            self.file
+                .as_ref()?
+                .with_file_name("mod-stats-spotify.jsonl"),
+        )
     }
 
     /// Takes in what the reading thread has finished, and starts reading the
@@ -471,7 +475,11 @@ pub(crate) fn always_of(days: &HashMap<i64, u64>, today: i64) -> Always {
     listened.sort_unstable();
     let (mut run, mut best, mut last) = (0u32, 0u32, i64::MIN);
     for day in listened {
-        run = if last.checked_add(1) == Some(day) { run + 1 } else { 1 };
+        run = if last.checked_add(1) == Some(day) {
+            run + 1
+        } else {
+            1
+        };
         best = best.max(run);
         last = day;
     }
@@ -591,9 +599,8 @@ pub(crate) fn bars(span: Span, today: i64, first: i64, days: &HashMap<i64, u64>)
             } else {
                 date(first.min(today))
             };
-            let index = |date: jiff::civil::Date| {
-                i64::from(date.year()) * 12 + i64::from(date.month()) - 1
-            };
+            let index =
+                |date: jiff::civil::Date| i64::from(date.year()) * 12 + i64::from(date.month()) - 1;
             let months = index(end) - index(start) + 1;
             let by_year = months > 36;
             let mut sums: HashMap<i64, u64> = HashMap::new();
@@ -670,9 +677,11 @@ fn import(paths: &[PathBuf], held: Vec<Play>, target: &Path) -> Imported {
         }
     }
     if plays.is_empty() {
-        return Err("Ahí no hay ningún historial de Spotify. Tiene que ser el .zip que manda \
+        return Err(
+            "Ahí no hay ningún historial de Spotify. Tiene que ser el .zip que manda \
                     Spotify, sin descomprimir, o los archivos Streaming_History_Audio."
-            .into());
+                .into(),
+        );
     }
     plays.extend(held);
     plays.sort_by(|a, b| (a.at, &a.song).cmp(&(b.at, &b.song)));
@@ -834,7 +843,10 @@ mod tests {
         assert_eq!((month.plays, month.minutes, month.songs), (4, 12, 3));
         assert_eq!(month.top_songs[0].name, "b");
         assert_eq!(month.top_songs[1].name, "c", "equals: the one heard last");
-        assert_eq!((month.top_artists[0].plays, month.top_artists[0].minutes), (3, 9));
+        assert_eq!(
+            (month.top_artists[0].plays, month.top_artists[0].minutes),
+            (3, 9)
+        );
         assert_eq!(month.top_albums[0].name, "Lo mejor de X");
         assert_eq!(month.hours[21], 4);
         assert_eq!(month.before, Some(0), "it was counting by then");
@@ -842,7 +854,10 @@ mod tests {
         assert_eq!(month.on_repeat.as_ref().unwrap().2, 2);
         assert_eq!(month.bars.len(), 28);
         assert_eq!(month.bars.last().unwrap().minutes, 12);
-        assert_eq!(stats.summary(Span::HalfYear, now, utc, |_| 0).bars.len(), 26);
+        assert_eq!(
+            stats.summary(Span::HalfYear, now, utc, |_| 0).bars.len(),
+            26
+        );
         let year = stats.summary(Span::Year, now, utc, |_| 0);
         assert_eq!((year.plays, year.bars.len(), year.before), (5, 12, None));
         let all = stats.summary(Span::All, now, utc, |_| 0);
@@ -932,7 +947,10 @@ mod tests {
         let zipped = dir.join("my_spotify_data.zip");
         let mut archive = zip::ZipWriter::new(std::fs::File::create(&zipped).unwrap());
         for (name, text) in [
-            ("Spotify Extended Streaming History/Streaming_History_Audio_2024_1.json", full),
+            (
+                "Spotify Extended Streaming History/Streaming_History_Audio_2024_1.json",
+                full,
+            ),
             ("Spotify Account Data/StreamingHistory_music_0.json", short),
             ("Spotify Account Data/Userdata.json", "[]"),
         ] {
@@ -945,11 +963,17 @@ mod tests {
         let target = dir.join("mod-stats-spotify.jsonl");
         let plays = import(std::slice::from_ref(&zipped), Vec::new(), &target).unwrap();
         assert_eq!(plays.len(), 2, "no skips and no podcasts");
-        assert_eq!((plays[0].song.as_str(), plays[1].artist.as_str()), ("Uno", "Y"));
+        assert_eq!(
+            (plays[0].song.as_str(), plays[1].artist.as_str()),
+            ("Uno", "Y")
+        );
         // Again, with the first import held: nothing is counted twice.
         let again = import(&[zipped], plays, &target).unwrap();
         assert_eq!(again.len(), 2);
-        assert_eq!(read_lines(&std::fs::read_to_string(&target).unwrap()), again);
+        assert_eq!(
+            read_lines(&std::fs::read_to_string(&target).unwrap()),
+            again
+        );
         assert!(import(&[dir.join("nada.json")], again.clone(), &target).is_err());
 
         // Where Spotify's history reaches, what was counted here gives way.
